@@ -21,7 +21,7 @@ confirm everything is reachable.
 ```
   PASS  .env         all values set
   PASS  Intersight   12 servers visible
-  PASS  ACI (APIC)   4 fabric nodes
+  PASS  ACI (APIC)   5 fabric nodes (2 spines, 2 leaves, 1 APIC)
   PASS  Nexus Dash.  built-in MCP server answered with 10 tools
   PASS  AI model     model replied: READY
 

@@ -165,6 +165,50 @@ def aci_query(path: str) -> list[dict]:
         raise ValueError("path must start with /api/")
     return _flat(_req("GET", path))
 
+# ---- fabric membership (switch discovery and registration) ----------------
+
+def _serial_of(row: dict) -> str:
+    """dhcpClient keeps the serial in 'id' (dn: .../client-[SERIAL])."""
+    for key in ("id", "serial"):
+        if row.get(key):
+            return str(row[key])
+    m = re.search(r"client-\[([^\]]+)\]", row.get("dn", ""))
+    return m.group(1) if m else ""
+
+
+def _membership() -> dict:
+    discovered = _flat(_req("GET", "/api/class/dhcpClient.json"))
+    configured = _flat(_req("GET", "/api/class/fabricNodeIdentP.json"))
+    nodes = _flat(_req("GET", "/api/class/fabricNode.json"))
+    known_serials = {r.get("serial") for r in configured} | {r.get("serial") for r in nodes}
+    pending = []
+    for c in discovered:
+        serial = _serial_of(c)
+        if not serial or serial in known_serials or str(c.get("nodeId", "0")) not in ("0", ""):
+            continue
+        pending.append({"serial": serial, "role": c.get("nodeRole", "unknown"), "model": c.get("model"),
+                        "pod": c.get("podId"), "state": c.get("clientEvent")})
+    registered = []
+    by_serial = {n.get("serial"): n for n in nodes}
+    for r in configured:
+        live = by_serial.get(r.get("serial"), {})
+        registered.append({"node_id": r.get("nodeId"), "name": r.get("name"), "serial": r.get("serial"),
+                           "role": live.get("role") or r.get("role"), "pod": r.get("podId"),
+                           "state": live.get("fabricSt") or "registered, not yet joined"})
+    controllers = [{"node_id": n.get("id"), "name": n.get("name")} for n in nodes if n.get("role") == "controller"]
+    return {"pending": sorted(pending, key=lambda x: x["serial"]),
+            "registered": sorted(registered, key=lambda x: int(x["node_id"] or 0)),
+            "controllers": controllers}
+
+
+@mcp.tool(annotations=READ)
+def aci_get_fabric_membership() -> dict:
+    """Switches in the fabric: 'pending' = discovered but waiting to be registered
+    (serial, role, model), 'registered' = node ID, name and state (active means it
+    has joined). Switches are discovered in waves: first leaf, then the spines it
+    connects to, then the other leaves, so check again after registering."""
+    return _membership()
+
 
 # ------------------------------- WRITE ---------------------------------
 # Defined as plain functions, then registered at the bottom only when
@@ -400,9 +444,43 @@ def aci_delete_tenant(tenant: str) -> dict:
     return {"deleted": f"uni/tn-{tenant}"}
 
 
+def aci_register_node(serial: str, node_id: int, name: str, role: str = "", pod: int = 1) -> dict:
+    """Register a discovered switch into the fabric (Fabric Membership). Get the
+    serial and role from aci_get_fabric_membership. Convention: leaves 101-199,
+    spines 201-299. A node ID cannot be changed after registration, so check it
+    first. role: leaf or spine (optional, from discovery)."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}", serial or ""):
+        raise ValueError(f"Not a valid serial number: '{serial}'")
+    _check_name(name)
+    node_id, pod = int(node_id), int(pod)
+    if not 101 <= node_id <= 4000:
+        raise ValueError("Switch node IDs must be 101-4000 (1-100 are for APICs).")
+    if role and role not in ("leaf", "spine"):
+        raise ValueError("role must be leaf or spine")
+    m = _membership()
+    for r in m["registered"]:
+        if str(r["node_id"]) == str(node_id):
+            raise ValueError(f"Node ID {node_id} is already used by {r['name']} ({r['serial']}).")
+        if r["name"] == name:
+            raise ValueError(f"Name '{name}' is already used by node {r['node_id']}.")
+        if r["serial"] == serial:
+            raise ValueError(f"{serial} is already registered as node {r['node_id']} ({r['name']}).")
+    discovered = any(p["serial"] == serial for p in m["pending"])
+    body = _mo("fabricNodeIdentP", serial=serial, nodeId=str(node_id), name=name,
+               podId=str(pod), role=role or None)
+    out = _post("uni/controller/nodeidentpol", body,
+                {"registered": f"{name} (node {node_id}, pod {pod})", "serial": serial})
+    if not discovered:
+        out["discovery"] = "Serial wasn't in the pending list: pre-registered, it joins when discovered."
+    else:
+        out["discovery"] = "The switch takes a few minutes to join; newly reachable switches then appear as pending."
+    return out
+
+
 WRITE_TOOLS = [aci_create_app_tenant, aci_create_tenant, aci_create_vrf, aci_create_bridge_domain,
                aci_create_subnet, aci_create_app_profile, aci_create_epg, aci_create_filter,
-               aci_create_contract, aci_bind_epg_contract, aci_bind_epg_domain, aci_bind_epg_static_port]
+               aci_create_contract, aci_bind_epg_contract, aci_bind_epg_domain, aci_bind_epg_static_port,
+               aci_register_node]
 DELETE_TOOLS = [aci_delete_object, aci_delete_tenant]
 
 if WRITE_MODE:

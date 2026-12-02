@@ -25,6 +25,21 @@ ND API key, shared read-only Intersight key, Gemini 3.1 Flash Lite via the AI ga
 servers from VS Code's built-in agent mode. Point: MCP servers are reusable
 across any MCP client.
 
+## Pod staging (before attendees arrive)
+
+1. Start the ACI simulator and run `python scripts/bootstrap_aci_fabric.py`
+   on the pod's jump host. Switches are discovered in waves, so this takes
+   several minutes. Lab 02 faults, Lab 05 endpoints and the Lab 06 topology
+   all need registered switches.
+2. Run `python scripts/check_lab.py`: five PASS lines.
+
+**Optional opening demo (instructor):** on a spare, unbootstrapped pod, ask
+the agent "Discover and register my ACI fabric. Use leaf-101+ and
+spine-201+." It reads `aci_get_fabric_membership`, registers each pending
+switch with `aci_register_node` (one approval per switch), and checks again
+for the next wave. Because of the waits between waves, record it in advance
+or start it before the session.
+
 ## Build to-dos
 
 - [ ] Confirm tool calling works on the gateway with `scripts/test_llm_toolcall.py` (Test 2)
@@ -57,6 +72,10 @@ across any MCP client.
       for the read-only labs, or move to a larger deployment
 - [ ] Decide whether attendees' pods should use `ACI_WRITE_TENANT_PREFIX`
       (e.g. `lab-`), so writes can only land in lab tenants
+- [ ] Run `bootstrap_aci_fabric.py` on a fresh simulator and time it; confirm
+      the `dhcpClient` fields it reads (serial, nodeRole, nodeId) match the
+      simulator. If anything is skipped, send Claude the output of
+      `python scripts\mcp_probe.py aci aci_query "path=/api/class/dhcpClient.json"`
 - [ ] Screenshots for each lab into `labs/images/`
 - [ ] Dry run end-to-end on one pod and time each lab
 - [ ] Tag a release (`v1.0-event`) as the known-good state

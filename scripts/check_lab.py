@@ -75,7 +75,13 @@ def _():
         "name": os.getenv("APIC_USER"), "pwd": os.getenv("APIC_PASSWORD")}}}).raise_for_status()
     r = s.get(f"{url}/api/class/fabricNode.json", timeout=30)
     r.raise_for_status()
-    return f"{len(r.json()['imdata'])} fabric nodes"
+    roles = [n["fabricNode"]["attributes"].get("role") for n in r.json()["imdata"]]
+    switches = [x for x in roles if x in ("leaf", "spine")]
+    if not switches:
+        raise RuntimeError("APIC answers, but no leaves or spines are registered. "
+                           "Run: python scripts\\bootstrap_aci_fabric.py")
+    return (f"{len(roles)} fabric nodes ({roles.count('spine')} spines, "
+            f"{roles.count('leaf')} leaves, {roles.count('controller')} APIC)")
 
 
 @check("Nexus Dash.")

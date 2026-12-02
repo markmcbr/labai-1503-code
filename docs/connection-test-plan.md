@@ -95,11 +95,34 @@ python scripts\check_lab.py --only nd
 | Expected | What it proves |
 |----------|----------------|
 | `PASS Intersight  N servers visible` | Key ID and `.pem` are valid, key can read |
-| `PASS ACI (APIC)  N fabric nodes` | APIC login works, REST is reachable |
+| `PASS ACI (APIC)  N fabric nodes (S spines, L leaves, 1 APIC)` | APIC login works, and the fabric has switches registered |
 | `PASS Nexus Dash. built-in MCP server answered with N tools` | ND API key + user are accepted by ND's MCP server at `/api/v1/mcp` |
 
 Note the Intersight server count and ACI node count; Steps 5 and 7 should
 agree with them.
+
+### Step 4b — Bring up the ACI fabric (simulator pods)
+
+A fresh ACI simulator has an APIC but **no switches registered**. The ACI
+check then fails with `no leaves or spines are registered`. Register them:
+
+```powershell
+python scripts\bootstrap_aci_fabric.py --dry-run     # shows the first switch it would register
+python scripts\bootstrap_aci_fabric.py               # registers wave by wave, waits until all are active
+```
+
+The simulator discovers switches in waves: the first leaf, then the spines
+it connects to, then the other leaves. The script registers each wave as it
+appears (leaves `leaf-101`, `leaf-102`…, spines `spine-201`…) and finishes
+with a table of active switches. Expect **several minutes**; it gives up
+after 30.
+
+✅ Ends with `Fabric is up:` and every switch `active`, and
+`python scripts\check_lab.py --only aci` now shows spines and leaves.
+
+If a switch prints `role ... is not leaf/spine — skipped`, register it with
+the agent or in APIC (**Fabric → Inventory → Fabric Membership**), then
+re-run the script. It skips anything already registered.
 
 ## Step 5 — MCP servers with NO AI model (5 min)
 
@@ -114,11 +137,11 @@ python scripts\mcp_probe.py aci
 python scripts\mcp_probe.py nd
 ```
 
-✅ `✓ intersight: 6 tools`, `✓ aci: 20 tools`, `✓ nd: 10 tools` (ND's count
+✅ `✓ intersight: 6 tools`, `✓ aci: 22 tools`, `✓ nd: 10 tools` (ND's count
 comes from ND itself; write down what you see). Intersight and ND tools are
-all `[read ]`. ACI has 6 `[read ]` tools and 14 `[WRITE]` tools (creates,
-bindings and deletes). With `ACI_WRITE_MODE=off` in `.env`, ACI shows only
-its 6 read tools.
+all `[read ]`. ACI has 7 `[read ]` tools and 15 `[WRITE]` tools (creates,
+bindings, node registration and deletes). With `ACI_WRITE_MODE=off` in
+`.env`, ACI shows only its 7 read tools.
 
 Call one real tool on each:
 
@@ -305,7 +328,8 @@ Pod: ____        Date: ____
 [ ] 2 .env        filled
 [ ] 3 Network     APIC / ND / Intersight / LLM
 [ ] 4 API login   Intersight (__ servers) / ACI (__ nodes) / ND
-[ ] 5 MCP probe   intersight __ tools / aci 20 tools / nd __ tools
+[ ] 4b Fabric     bootstrap done: __ spines / __ leaves active
+[ ] 5 MCP probe   intersight __ tools / aci 22 tools / nd __ tools
                   vNIC MACs returned for server: ________
 [ ] 6 Model       plain chat PASS / tool call PASS
 [ ] 7 Agent       intersight / aci / nd / all three
