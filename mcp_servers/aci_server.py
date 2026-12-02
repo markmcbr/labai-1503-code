@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 
 import requests
@@ -55,17 +56,45 @@ _s.verify = VERIFY
 
 
 def _login():
+    """Log in (with the same retry on dropped connections as every other call)."""
+    for attempt in range(RETRIES + 1):
+        try:
+            return _login_once()
+        except _DROPPED:
+            if attempt == RETRIES:
+                raise
+            _s.close()
+            time.sleep(min(2 ** attempt, 10))
+
+
+def _login_once():
     body = {"aaaUser": {"attributes": {"name": os.getenv("APIC_USER"),
                                        "pwd": os.getenv("APIC_PASSWORD")}}}
     r = _s.post(f"{URL}/api/aaaLogin.json", json=body, timeout=30)
     r.raise_for_status()
 
 
+# Dropped connections are common: APIC closes idle keep-alive connections, and
+# the simulator's APIC is busy while switches join. Retrying is safe because
+# APIC POSTs merge (re-sending creates nothing twice) and DELETE is idempotent.
+_DROPPED = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+RETRIES = int(os.getenv("APIC_RETRIES", "3"))
+
+
 def _req(method: str, path: str, **kw) -> list[dict]:
-    for attempt in (1, 2):
-        r = _s.request(method, f"{URL}{path}", timeout=60, **kw)
-        if r.status_code in (401, 403) and attempt == 1:
+    logged_in_again = False
+    for attempt in range(RETRIES + 1):
+        try:
+            r = _s.request(method, f"{URL}{path}", timeout=60, **kw)
+        except _DROPPED:
+            if attempt == RETRIES:
+                raise
+            _s.close()                      # drop the stale pooled connection
+            time.sleep(min(2 ** attempt, 10))
+            continue
+        if r.status_code in (401, 403) and not logged_in_again:
             _login()  # first call, or the token expired
+            logged_in_again = True
             continue
         if r.status_code >= 400:
             raise RuntimeError(f"APIC {r.status_code}: {r.text[:500]}")

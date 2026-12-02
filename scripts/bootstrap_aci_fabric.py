@@ -44,7 +44,15 @@ def main():
     print(f"Bootstrapping ACI fabric at {aci.URL}  (leaves from {args.leaf_start}, spines from {args.spine_start})\n")
 
     while True:
-        m = aci._membership()
+        try:
+            m = aci._membership()
+        except Exception as e:  # APIC busy or restarting services while switches join
+            print(f"[{int(time.time() - start):>4}s] APIC didn't answer ({type(e).__name__}); trying again")
+            if time.time() - start > args.timeout:
+                print("\nTimed out. Check Fabric > Inventory > Fabric Membership in APIC.")
+                sys.exit(1)
+            time.sleep(args.poll)
+            continue
         used_ids = {int(r["node_id"]) for r in m["registered"] if str(r["node_id"]).isdigit()}
         used_names = {r["name"] for r in m["registered"]}
 
