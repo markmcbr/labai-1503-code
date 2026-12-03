@@ -15,6 +15,36 @@ name, the part of `LLM_BASE_URL` after `https://`).
 
 ---
 
+## The fast way: the test menu
+
+Once Steps 1 and 2 are done (repo cloned, setup run, `.env` filled), every
+later step is a menu option, so there's nothing to type:
+
+```powershell
+cd C:\lab\ai-dc-agent-lab
+.\lab.cmd
+```
+
+| Menu option | Covers |
+|-------------|--------|
+| **1 Full test run** | Steps 3–10 unattended (asks once whether to include the ACI write test). Saves `logs\test-runs\<date>.md` with every result. Also: `.\lab.cmd full` |
+| 2 Lab check | The five PASS lines (Step 10) |
+| 3 Network reachability | Step 3 |
+| 4 ACI fabric › | Fabric membership, bootstrap dry run, bootstrap (Step 4b), ACI write-path test (Step 8, scripted) |
+| 5 MCP servers › | Step 5: list tools, standard tool calls, Lab 05 vNIC MACs, any tool |
+| 6 AI model test | Step 6 |
+| 7 Agent › | Step 7 questions, Lab 05 cross-domain, Lab 06 report, interactive chat |
+| 8 Reports › | Step 9: report without AI, report through the agent, open latest |
+| u Utilities › | Edit `.env`, audit log, saved runs, `git pull`, re-run setup |
+
+The steps below are the same tests done by hand. They're useful for seeing
+exactly what each one does, or for debugging a failure.
+
+The scripted ACI write test (menu 4 › 4, or `python scripts\test_aci_writes.py`)
+creates tenant `conntest` with a filter, contract and bindings, reads it
+back, checks two guardrails, then deletes it, all through MCP without the
+model. Step 8's prompts remain the way to see the agent's approval flow.
+
 ## Step 1 — Jump host ready (5 min)
 
 Open **PowerShell** and check the tools:

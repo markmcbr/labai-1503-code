@@ -27,11 +27,12 @@ across any MCP client.
 
 ## Pod staging (before attendees arrive)
 
-1. Start the ACI simulator and run `python scripts/bootstrap_aci_fabric.py`
-   on the pod's jump host. Switches are discovered in waves, so this takes
+1. Start the ACI simulator and run the bootstrap on the pod's jump host:
+   `.\lab.cmd` → 4 ACI fabric → 3 (or `python scripts/bootstrap_aci_fabric.py`). Switches are discovered in waves, so this takes
    several minutes. Lab 02 faults, Lab 05 endpoints and the Lab 06 topology
    all need registered switches.
-2. Run `python scripts/check_lab.py`: five PASS lines.
+2. Run `.\lab.cmd full` (or menu option 1): every test, with a results file
+   in `logs\test-runs\` per pod.
 
 **Optional opening demo (instructor):** on a spare, unbootstrapped pod, ask
 the agent "Discover and register my ACI fabric. Use leaf-101+ and

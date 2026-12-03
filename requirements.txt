@@ -3,3 +3,4 @@ requests>=2.31
 python-dotenv>=1.0
 intersight-auth>=0.3
 playwright>=1.45     # Lab 06 PDF: drives the installed Edge, no browser download
+rich>=13            # test menu (scripts/lab_menu.py)

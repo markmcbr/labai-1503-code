@@ -34,8 +34,10 @@ def check(name):
             results.append(True)
             print(f"  PASS  {name:<12} {detail or ''}")
         except Exception as e:
+            while isinstance(e, BaseExceptionGroup) and e.exceptions:  # async errors come wrapped
+                e = e.exceptions[0]
             results.append(False)
-            print(f"  FAIL  {name:<12} {str(e)[:200]}")
+            print(f"  FAIL  {name:<12} {type(e).__name__}: {str(e)[:200]}")
         return fn
     return wrap
 

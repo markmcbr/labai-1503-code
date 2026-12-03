@@ -34,11 +34,13 @@ async def probe(server: str, tool: str | None, args: dict):
             sys.exit(1)
         _, session, _ = agent.tools[tool]
         result = await session.call_tool(tool, args)
-        text = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
+        blocks = [c.text for c in result.content if getattr(c, "type", "") == "text"]
+        text = "\n".join(blocks)
         color = C["red"] if result.isError else C["green"]
         print(f"{color}{'ERROR' if result.isError else 'OK'}{C['off']}")
-        try:
-            print(json.dumps(json.loads(text), indent=2)[:4000])
+        try:  # a list result arrives as one text block per item
+            parsed = [json.loads(b) for b in blocks]
+            print(json.dumps(parsed[0] if len(parsed) == 1 else parsed, indent=2)[:4000])
         except ValueError:
             print(text[:4000])
         if result.isError:

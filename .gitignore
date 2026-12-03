@@ -6,3 +6,5 @@ __pycache__/
 logs/*.jsonl
 reports/
 !logs/.gitkeep
+.lab_menu.json
+logs/test-runs/
