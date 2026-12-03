@@ -4,6 +4,7 @@ lab_menu.py — one menu for every lab test, so nothing has to be typed.
 Start it from the repo root with:   .\\lab.cmd            (Windows)
                                      python scripts/lab_menu.py
 Skip the menu and run everything:    .\\lab.cmd full
+Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
 
 Each option runs the same scripts the test plan describes, shows their
 output live, and records PASS/FAIL. "Full test run" runs the whole plan
@@ -29,13 +30,16 @@ except ImportError:
     print("The menu needs the 'rich' package. Run:  powershell -ExecutionPolicy Bypass -File scripts\\setup.ps1")
     sys.exit(1)
 
-from dotenv import dotenv_values, load_dotenv
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 SETTINGS = ROOT / ".lab_menu.json"
 RUNS = ROOT / "logs" / "test-runs"
-load_dotenv(ROOT / ".env")
+# The menu deliberately doesn't load .env into its own environment: every
+# script it starts reads .env fresh, so edits made from the menu apply at once.
+sys.path.insert(0, str(ROOT / "scripts"))
+import env_setup  # noqa: E402
 console = Console(highlight=False)
 session: list[dict] = []          # results of this menu session
 
@@ -414,6 +418,13 @@ def u_edit_env():
     console.print("Saved changes apply to the next test you run.")
 
 
+def s_setup(all_fields: bool = False):
+    console.rule("[bold]Set up .env" + (" — all settings" if all_fields else ""))
+    changed = env_setup.run(all_fields=all_fields)
+    if changed and ask("\nRun the lab check now to test the new settings? y/n", "y") == "y":
+        t_lab_check()
+
+
 def u_git_pull():
     subprocess.call(["git", "pull"], cwd=ROOT)
     console.print("[dim]If requirements.txt changed, also run 'Re-run setup'.[/]")
@@ -472,7 +483,8 @@ def build_menus():
         ("3", "Open the latest report (HTML and PDF)", u_open_report),
     ]
     util_menu = [
-        ("1", "Edit .env", u_edit_env),
+        ("1", "Review or change every setting (Enter keeps each one)", lambda: s_setup(True)),
+        ("e", "Edit .env in an editor", u_edit_env),
         ("2", "Show the last 15 audit log entries", u_audit),
         ("3", "Saved test runs (opens the latest)", u_results),
         ("4", "Update the lab (git pull)", u_git_pull),
@@ -490,6 +502,7 @@ def build_menus():
         ("7", "Agent  ›", sub("Agent", agent_menu)),
         ("8", "Reports  ›", sub("Reports", report_menu)),
         ("-", "", None),
+        ("s", "Set up .env — fill in anything still CHANGE-ME", s_setup),
         ("u", "Utilities  ›", sub("Utilities", util_menu)),
     ]
 
@@ -497,11 +510,19 @@ def build_menus():
 def main():
     if os.name == "nt":
         os.system("")  # ANSI colors in older Windows consoles
-    if not (ROOT / ".env").exists():
-        console.print("[yellow]No .env yet. Run scripts\\setup.ps1 first, then fill in .env.[/]")
+    if len(sys.argv) > 1 and sys.argv[1] == "setup":
+        env_setup.run(all_fields="--all" in sys.argv)
+        return
     if len(sys.argv) > 1 and sys.argv[1] in ("full", "--full"):
         full_run(include_writes="--no-writes" not in sys.argv, include_agent="--no-agent" not in sys.argv)
         sys.exit(0 if all(r["status"] != "FAIL" for r in session) else 1)
+    unset = env_setup.unset_keys()
+    if unset:
+        console.print(Panel(f"{len(unset)} setting(s) in .env still need a value: {', '.join(unset)}",
+                            style="yellow", expand=False))
+        if ask("Fill them in now? y/n", "y") == "y":
+            s_setup()
+            pause()
     menu("Main menu", build_menus(), back=False)
     if session:
         summary(session)

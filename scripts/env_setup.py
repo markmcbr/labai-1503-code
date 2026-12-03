@@ -1,0 +1,318 @@
+"""
+env_setup.py — fill in .env by answering questions instead of editing the file.
+
+    python scripts/env_setup.py          # ask only for what's missing (CHANGE-ME)
+    python scripts/env_setup.py --all    # walk through every main setting (Enter keeps the current value)
+
+Also in the test menu (.\\lab.cmd -> s), and offered automatically when .env
+still has CHANGE-ME values.
+
+What it does:
+  * creates .env from .env.example if there isn't one
+  * adds settings that are in .env.example but missing from .env (new
+    settings arrive with git pull)
+  * asks for each CHANGE-ME value, hiding passwords and keys as you type
+  * tidies URLs (adds https://, drops a trailing slash)
+  * offers to save the Intersight secret key if the key file doesn't exist
+  * writes values back in place, keeping every comment and the file's layout
+"""
+from __future__ import annotations
+
+import getpass
+import re
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENV, EXAMPLE = ROOT / ".env", ROOT / ".env.example"
+
+# The settings people fill in, in the order they're asked.
+# kind: url | secret | text | path | choice:<a>/<b>
+FIELDS = [
+    ("AI model", [
+        ("LLM_BASE_URL", "AI gateway address", "e.g. https://ai.example.com — the part before /openai/...", "url"),
+        ("LLM_API_KEY", "AI gateway API key", "the value sent as the api-key header", "secret"),
+        ("LLM_APP_KEY", "AI gateway app key", "the appkey value from your curl test", "secret"),
+        ("LLM_DEPLOYMENT", "Model deployment name", "as it appears in the gateway URL", "text"),
+    ]),
+    ("Intersight", [
+        ("INTERSIGHT_KEY_ID", "Intersight API key ID", "the long ID shown with the read-only API key", "text"),
+        ("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file", "full path to the .pem file", "path"),
+        ("INTERSIGHT_BASE_URL", "Intersight address", "https://intersight.com unless you use an appliance", "url"),
+    ]),
+    ("ACI", [
+        ("APIC_URL", "APIC address", "IP or hostname of the ACI simulator", "url"),
+        ("APIC_USER", "APIC username", "", "text"),
+        ("APIC_PASSWORD", "APIC password", "", "secret"),
+    ]),
+    ("Nexus Dashboard", [
+        ("ND_URL", "Nexus Dashboard address", "IP or hostname", "url"),
+        ("ND_USER", "Nexus Dashboard username", "the user the API key belongs to", "text"),
+        ("ND_API_KEY", "Nexus Dashboard API key", "ND: user menu > Manage API keys > Add API key", "secret"),
+    ]),
+    ("Lab behaviour (optional)", [
+        ("ACI_WRITE_MODE", "ACI write tools", "on = offered (Lab 03), off = read-only server", "choice:on/off"),
+        ("ACI_DRY_RUN", "ACI dry run", "true = writes only show the JSON they'd send", "choice:false/true"),
+        ("ACI_WRITE_TENANT_PREFIX", "Limit ACI writes to tenants starting with", "blank = no limit, e.g. lab-", "text"),
+        ("REPORT_BROWSER", "Browser for PDF reports", "blank = find Edge automatically", "path"),
+    ]),
+]
+OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN"}
+LINE = re.compile(r"^(?P<key>[A-Z][A-Z0-9_]*)=(?P<rest>.*)$")
+
+
+# --------------------------------------------------------------------------
+# reading and writing .env without disturbing it
+# --------------------------------------------------------------------------
+
+def _split(rest: str) -> tuple[str, str]:
+    """'value   # comment' -> ('value', '   # comment'). Quotes protect a '#'."""
+    rest = rest.rstrip("\n")
+    if rest[:1] in ("'", '"'):
+        q = rest[0]
+        i = 1
+        while i < len(rest):
+            if rest[i] == "\\":
+                i += 2
+                continue
+            if rest[i] == q:
+                return rest[:i + 1], rest[i + 1:]
+            i += 1
+        return rest, ""
+    m = re.search(r"\s+#", rest)
+    return (rest[:m.start()], rest[m.start():]) if m else (rest, "")
+
+
+def _unquote(v: str) -> str:
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("\\'", "'").replace("\\\\", "\\")
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return v
+
+
+def _quote(v: str) -> str:
+    """Quote only when needed. Single quotes, because python-dotenv reads
+    "C:\\temp" in double quotes as a tab."""
+    if v == "" or not re.search(r"[\s#'\"]", v):
+        return v
+    return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def read_values(lines: list[str]) -> dict[str, str]:
+    out = {}
+    for line in lines:
+        m = LINE.match(line)
+        if m:
+            out[m["key"]] = _unquote(_split(m["rest"])[0])
+    return out
+
+
+def set_value(lines: list[str], key: str, value: str) -> None:
+    new = _quote(value)
+    for i, line in enumerate(lines):
+        m = LINE.match(line)
+        if m and m["key"] == key:
+            old, comment = _split(m["rest"])
+            if comment:  # keep the comment in the same column when there's room
+                width = len(key) + 1 + len(old) + (len(comment) - len(comment.lstrip()))
+                head = f"{key}={new}"
+                comment = " " * max(1, width - len(head)) + comment.lstrip()
+                lines[i] = head + comment + "\n"
+            else:
+                lines[i] = f"{key}={new}\n"
+            return
+    lines.append(f"{key}={new}\n")
+
+
+def add_missing(lines: list[str]) -> list[str]:
+    """Copy settings that .env.example has and .env doesn't, with their comments."""
+    have = set(read_values(lines))
+    example = EXAMPLE.read_text(encoding="utf-8").splitlines(keepends=True)
+    added, block = [], []
+    for line in example:
+        if line.startswith("# ----"):
+            block = [line]
+            continue
+        m = LINE.match(line)
+        if m and m["key"] not in have:
+            if block:
+                added.append("\n")
+                added.extend(block)
+                block = []
+            added.append(line)
+    if added:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.extend(added)
+    return [LINE.match(l)["key"] for l in added if LINE.match(l)]
+
+
+# --------------------------------------------------------------------------
+# asking
+# --------------------------------------------------------------------------
+
+def is_unset(v: str | None) -> bool:
+    return v is None or "CHANGE-ME" in v
+
+
+def mask(v: str) -> str:
+    if is_unset(v) or not v:
+        return "not set"
+    return "set (…" + v[-4:] + ")" if len(v) > 6 else "set"
+
+
+def tidy_url(v: str) -> str:
+    v = v.strip().rstrip("/")
+    if v and "://" not in v:
+        v = "https://" + v
+    return v
+
+
+def ask_value(key, label, help_text, kind, current, ask=input, ask_secret=getpass.getpass):
+    """Returns the new value, or None to keep the current one."""
+    keep = not is_unset(current)
+    shown = mask(current) if kind == "secret" else (current if keep else "not set")
+    print(f"\n{label}  [{key}]")
+    if help_text:
+        print(f"  {help_text}")
+    print(f"  current: {shown}")
+    while True:
+        prompt = "  new value" + (" (Enter keeps current)" if keep else "") + ": "
+        if kind.startswith("choice:"):
+            options = kind.split(":", 1)[1].split("/")
+            prompt = f"  {' / '.join(options)}" + (" (Enter keeps current)" if keep else "") + ": "
+        try:
+            raw = (ask_secret(prompt) if kind == "secret" else ask(prompt)).strip()
+        except (EOFError, KeyboardInterrupt):
+            raise KeyboardInterrupt
+        if not raw:
+            if keep or key in OPTIONAL:
+                return None
+            print("  This one is needed. Type a value (Ctrl+C stops and saves what you've entered so far).")
+            continue
+        if kind == "url":
+            raw = tidy_url(raw)
+            if not re.match(r"^https?://[^\s/]+", raw):
+                print("  That doesn't look like an address. Example: https://10.10.10.10")
+                continue
+            print(f"  -> {raw}")
+        if kind.startswith("choice:") and raw not in kind.split(":", 1)[1].split("/"):
+            print(f"  Choose one of: {kind.split(':', 1)[1].replace('/', ', ')}")
+            continue
+        if kind == "secret":
+            again = ask_secret("  type it again to confirm: ").strip()
+            if again != raw:
+                print("  They don't match. Try again.")
+                continue
+        return raw
+
+
+def offer_key_file(path_str: str, ask=input, confirm: bool = True) -> None:
+    """If the Intersight .pem doesn't exist, offer to create it from pasted text."""
+    if not path_str or is_unset(path_str):
+        return
+    path = Path(path_str)
+    if path.exists():
+        print(f"  key file found: {path}")
+        return
+    if confirm and ask(f"  {path} doesn't exist. Paste the secret key now and save it there? y/n: "
+                       ).strip().lower() != "y":
+        print("  Skipped. Put the key there before testing Intersight.")
+        return
+    print("  Paste the whole key, from -----BEGIN to -----END ... -----, then press Enter:")
+    lines = []
+    while True:
+        line = ask("")
+        lines.append(line.rstrip())
+        if line.strip().startswith("-----END"):
+            break
+        if len(lines) > 200:
+            print("  That's longer than a key. Stopped without saving.")
+            return
+    text = "\n".join(l for l in lines if l) + "\n"
+    if "-----BEGIN" not in text:
+        print("  No -----BEGIN line found. Not saved.")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="ascii", errors="ignore")
+    print(f"  Saved {path}")
+
+
+def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list[str]:
+    """Returns the keys that changed."""
+    if not ENV.exists():
+        shutil.copyfile(EXAMPLE, ENV)
+        print("Created .env from .env.example.")
+    lines = ENV.read_text(encoding="utf-8").splitlines(keepends=True)
+    added = add_missing(lines)
+    if added:
+        print(f"Added {len(added)} new setting(s) from .env.example: {', '.join(added)}")
+    values = read_values(lines)
+
+    every = [(sec, f) for sec, fields in FIELDS for f in fields]
+    todo = every if all_fields else [(sec, f) for sec, f in every if is_unset(values.get(f[0]))]
+    if todo:
+        print(f"\n{len(todo)} setting(s) to fill in. Ctrl+C stops and keeps what you've entered.")
+    else:
+        print("Every setting is filled in. (Use --all, or menu s → all, to review or change them.)")
+    changed, section = list(added), None
+    try:
+        for sec, (key, label, help_text, kind) in todo:
+            if sec != section:
+                section = sec
+                print(f"\n=== {sec} ===")
+            new = ask_value(key, label, help_text, kind, values.get(key), ask, ask_secret)
+            if new is not None:
+                set_value(lines, key, new)
+                values[key] = new
+                changed.append(key)
+        if _check_key_file(lines, values, ask, ask_secret):
+            changed.append("INTERSIGHT_SECRET_KEY_FILE")
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    if changed:
+        ENV.write_text("".join(lines), encoding="utf-8")
+        print(f"\nSaved .env ({len(changed)} change(s)).")
+    elif todo:
+        print("\nNothing changed.")
+    left = [f[0] for _, fs in FIELDS for f in fs if is_unset(values.get(f[0])) and f[0] not in OPTIONAL]
+    if left:
+        print(f"Still to fill in: {', '.join(left)}")
+    return changed
+
+
+def _check_key_file(lines, values, ask, ask_secret) -> bool:
+    """The key file path has a default, so it's never CHANGE-ME, but the file may
+    not exist yet. Offer to paste the key or change the path. True if the path changed."""
+    path = values.get("INTERSIGHT_SECRET_KEY_FILE", "")
+    if not path or is_unset(path) or Path(path).exists():
+        return False
+    print(f"\n=== Intersight key file ===\n  {path} doesn't exist yet.")
+    choice = ask("  p = paste the key and save it there, c = change the path, Enter = skip: ").strip().lower()
+    if choice == "p":
+        offer_key_file(path, ask, confirm=False)
+    elif choice == "c":
+        new = ask_value("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file",
+                        "full path to the .pem file", "path", path, ask, ask_secret)
+        if new:
+            set_value(lines, "INTERSIGHT_SECRET_KEY_FILE", new)
+            values["INTERSIGHT_SECRET_KEY_FILE"] = new
+            if not Path(new).exists():
+                offer_key_file(new, ask)
+            return True
+    return False
+
+
+def unset_keys() -> list[str]:
+    """Settings still holding CHANGE-ME (used by the menu at start-up)."""
+    if not ENV.exists():
+        return ["(no .env)"]
+    return [k for k, v in read_values(ENV.read_text(encoding="utf-8").splitlines()).items() if "CHANGE-ME" in v
+            and k != "LLM_URL"]
+
+
+if __name__ == "__main__":
+    run(all_fields="--all" in sys.argv)

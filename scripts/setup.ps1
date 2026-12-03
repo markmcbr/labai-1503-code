@@ -18,10 +18,10 @@ Write-Host "Packages installed." -ForegroundColor Green
 # 3. .env
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
-    Write-Host "Created .env from .env.example — fill in the CHANGE-ME values." -ForegroundColor Yellow
+    Write-Host "Created .env from .env.example. Fill it in with:  .\lab.cmd setup" -ForegroundColor Yellow
 } else {
     Write-Host ".env already exists — leaving it alone."
 }
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
-Write-Host "`nNext: .\.venv\Scripts\python.exe scripts\check_lab.py" -ForegroundColor Cyan
+Write-Host "`nNext: .\lab.cmd   (the test menu; it offers to fill in .env first)" -ForegroundColor Cyan

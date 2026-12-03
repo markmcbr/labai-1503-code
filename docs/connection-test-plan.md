@@ -35,7 +35,8 @@ cd C:\lab\ai-dc-agent-lab
 | 6 AI model test | Step 6 |
 | 7 Agent › | Step 7 questions, Lab 05 cross-domain, Lab 06 report, interactive chat |
 | 8 Reports › | Step 9: report without AI, report through the agent, open latest |
-| u Utilities › | Edit `.env`, audit log, saved runs, `git pull`, re-run setup |
+| s Set up .env | Step 2: fill in anything still `CHANGE-ME` |
+| u Utilities › | Review every setting, edit `.env` by hand, audit log, saved runs, `git pull`, re-run setup |
 
 The steps below are the same tests done by hand. They're useful for seeing
 exactly what each one does, or for debugging a failure.
@@ -82,9 +83,23 @@ assumes this.
 
 ## Step 2 — Fill in `.env` (5 min)
 
+Answer the questions, and the wizard writes `.env` for you:
+
 ```powershell
-code .env
+.\lab.cmd setup
 ```
+
+It asks only for settings still set to `CHANGE-ME`, with a line on what
+each one is. Passwords and keys are hidden as you type, and asked twice to
+confirm. It adds `https://` to a bare IP, removes trailing slashes, and if
+the Intersight key file doesn't exist, lets you paste the key or change the
+path. It also adds any setting from `.env.example` that your `.env` is
+missing, which happens after a `git pull` brings in new settings.
+`.\lab.cmd setup --all` walks through every main setting; Enter keeps each
+current value. The menu also offers the wizard at start-up whenever
+something is still `CHANGE-ME`.
+
+To edit by hand instead, run `code .env`. What goes where:
 
 | Section | What to enter |
 |---------|---------------|

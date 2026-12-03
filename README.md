@@ -52,7 +52,7 @@ See [labs/README.md](labs/README.md) for the full plan.
 git clone https://github.com/mmtxcode/ai-dc-agent-lab.git
 cd ai-dc-agent-lab
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
-# fill in .env
+.\lab.cmd setup            # answer the questions; it writes .env
 .\.venv\Scripts\python.exe scripts\check_lab.py
 .\.venv\Scripts\python.exe agent\main.py
 ```
@@ -62,6 +62,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```powershell
 .\lab.cmd          # the test menu
 .\lab.cmd full     # run the whole test plan unattended; results saved in logs\test-runs\
+.\lab.cmd setup    # fill in .env by answering questions (--all to review every setting)
 ```
 
 The menu runs the same checks as [docs/connection-test-plan.md](docs/connection-test-plan.md).
@@ -74,7 +75,7 @@ mcp_servers/    intersight_server.py, aci_server.py, report_server.py  (ND's ser
 labs/           step-by-step guides (+ images/ for screenshots)
 lab.cmd         test menu launcher (scripts/lab_menu.py)
 scripts/        setup.ps1, check_lab.py, mcp_probe.py, test_llm_toolcall.py, bootstrap_aci_fabric.py,
-                test_aci_writes.py, test_report.py, lab_menu.py
+                test_aci_writes.py, test_report.py, lab_menu.py, env_setup.py
 docs/           connection-test-plan.md (instructor pre-flight)
 .vscode/        mcp.json (the same servers, usable from VS Code's own agent mode)
 logs/           audit.jsonl (created at runtime, git-ignored)
