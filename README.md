@@ -49,8 +49,8 @@ See [labs/README.md](labs/README.md) for the full plan.
 ## Quick start (jump host)
 
 ```powershell
-git clone https://github.com/mmtxcode/ai-dc-agent-lab.git
-cd ai-dc-agent-lab
+git clone https://github.com/markmcbr/labai-1503-code.git
+cd labai-1503-code
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 .\lab.cmd setup            # answer the questions; it writes .env
 .\.venv\Scripts\python.exe scripts\check_lab.py
