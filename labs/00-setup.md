@@ -23,7 +23,7 @@ confirm everything is reachable.
   PASS  Intersight   12 servers visible
   PASS  ACI (APIC)   5 fabric nodes (2 spines, 2 leaves, 1 APIC)
   PASS  Nexus Dash.  built-in MCP server answered with 10 tools
-  PASS  AI model     model replied: READY
+  PASS  AI model     model replied: READY (token ok, 3600s)
 
 All checks passed — you are ready for Lab 01.
 ```

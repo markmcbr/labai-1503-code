@@ -50,8 +50,10 @@ def _():
     if not (ROOT / ".env").exists():
         raise RuntimeError("no .env — run scripts/setup.ps1")
     from dotenv import dotenv_values
+    # LLM_URL is built from other settings; LLM_API_KEY* are leftovers from before tokens
+    ignore = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER"}
     missing = [k for k, v in dotenv_values(ROOT / ".env").items() if v and "CHANGE-ME" in v
-               and k != "LLM_URL"]  # LLM_URL is built from LLM_BASE_URL
+               and k not in ignore]
     if missing:
         raise RuntimeError("still CHANGE-ME: " + ", ".join(sorted(missing)))
     return "all values set"
@@ -113,8 +115,10 @@ def _():
 def _():
     sys.path.insert(0, str(ROOT / "agent"))
     from llm import LLM
-    reply = LLM().chat([{"role": "user", "content": "Reply with the single word READY."}], [])
-    return f"model replied: {reply['content'].strip()[:40]}"
+    llm = LLM()
+    reply = llm.chat([{"role": "user", "content": "Reply with the single word READY."}], [])
+    # The token step is part of this line, so the attendee check stays at five PASS lines
+    return f"model replied: {reply['content'].strip()[:40]} ({llm.auth_summary()})"
 
 
 ok = all(results)

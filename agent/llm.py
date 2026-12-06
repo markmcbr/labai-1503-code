@@ -19,6 +19,8 @@ import uuid
 
 import requests
 
+from llm_auth import TokenProvider, redact, register_secret
+
 # JSON Schema keys the native Gemini API rejects in function declarations
 _GEMINI_DROP_KEYS = {"$schema", "additionalProperties", "title", "default", "examples"}
 
@@ -37,15 +39,21 @@ class LLM:
         self.url = os.environ["LLM_URL"].rstrip("/")
         self.fmt = os.getenv("LLM_FORMAT", "openai").lower()
         self.model = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
-        # Main credential. LLM_API_KEY_HEADER picks how it's sent:
+        # Main credential. When .env has client credentials (LLM_CLIENT_ID and
+        # LLM_CLIENT_SECRET) we trade them for a short-lived token (llm_auth.py)
+        # and send "Authorization: Bearer <token>". Otherwise a fixed key is
+        # used, the way other gateways work. LLM_API_KEY_HEADER picks how:
         #   Authorization (default) -> "Authorization: Bearer <key>"
         #   anything else, e.g. api-key -> "api-key: <key>"
+        self.tokens = TokenProvider.from_env() if TokenProvider.env_configured() else None
         self.api_key = os.getenv("LLM_API_KEY") or os.getenv("LLM_BEARER_TOKEN", "")
         self.api_key_header = os.getenv("LLM_API_KEY_HEADER", "Authorization")
+        register_secret(self.api_key)
         # Optional app key: as a header, or as a body field. With
         # LLM_APP_KEY_JSON_KEY set, the field holds a JSON string, e.g.
         #   "user": "{\"appkey\": \"<key>\"}"
         self.app_key = os.getenv("LLM_APP_KEY", "")
+        register_secret(self.app_key)
         self.key_header = os.getenv("LLM_APP_KEY_HEADER", "")
         self.key_field = os.getenv("LLM_APP_KEY_FIELD", "")
         self.key_json_key = os.getenv("LLM_APP_KEY_JSON_KEY", "")
@@ -58,9 +66,12 @@ class LLM:
         self.timeout = int(os.getenv("LLM_TIMEOUT", "120"))
 
     # ---- shared helpers -------------------------------------------------
-    def _headers(self) -> dict:
+    def _headers(self, force_token: bool = False) -> dict:
         h = {"Content-Type": "application/json", "Accept": "application/json"}
-        if self.api_key:
+        if self.tokens:
+            # Fetches a token the first time, and again shortly before it expires.
+            h["Authorization"] = f"Bearer {self.tokens.get(force=force_token)}"
+        elif self.api_key:
             if self.api_key_header.lower() == "authorization":
                 h["Authorization"] = f"Bearer {self.api_key}"
             else:
@@ -69,15 +80,30 @@ class LLM:
             h[self.key_header] = self.app_key
         return h
 
+    def auth_summary(self) -> str:
+        """A safe line about how the model is authenticated (never a secret)."""
+        if self.tokens:
+            return f"token ok, {self.tokens.expires_in}s" if self.tokens.fetches else "token not fetched yet"
+        return "static key" if self.api_key else "no key"
+
     def _post(self, endpoint: str, body: dict) -> dict:
         if self.app_key and self.key_field:
             body[self.key_field] = (json.dumps({self.key_json_key: self.app_key})
                                     if self.key_json_key else self.app_key)
         params = {"api-version": self.api_version} if self.api_version else None
-        r = requests.post(endpoint, headers=self._headers(), json=body, params=params,
-                          verify=self.verify, timeout=self.timeout)
+        for attempt in (1, 2):
+            try:
+                r = requests.post(endpoint, headers=self._headers(force_token=attempt == 2), json=body,
+                                  params=params, verify=self.verify, timeout=self.timeout)
+            except requests.exceptions.RequestException as e:
+                raise RuntimeError(f"LLM request failed: {type(e).__name__}: {redact(e, 300)}") from None
+            # A 401 with a token usually means it just expired (or was revoked):
+            # get a new one and try once more before giving up.
+            if r.status_code == 401 and self.tokens and attempt == 1:
+                continue
+            break
         if r.status_code >= 400:
-            raise RuntimeError(f"LLM HTTP {r.status_code}: {r.text[:800]}")
+            raise RuntimeError(f"LLM HTTP {r.status_code}: {redact(r.text, 800)}")
         return r.json()
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:

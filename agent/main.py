@@ -35,8 +35,10 @@ from mcp.client.streamable_http import streamablehttp_client
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 from llm import LLM  # noqa: E402
+from llm_auth import register_env_secrets, scrub  # noqa: E402
 
 load_dotenv(ROOT / ".env")
+register_env_secrets()   # the model's credentials are hidden from everything printed or logged below
 
 AUDIT_LOG = ROOT / "logs" / "audit.jsonl"
 MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "12"))
@@ -52,6 +54,8 @@ Nexus Dashboard tools take time ranges; call time_now first to resolve phrases l
 To make a report: call report_collect, write the narrative from its digest only, then call
 report_build with that snapshot_id. Never put a number in the narrative that isn't in the digest;
 the exact tables are added by the report server. Finish by giving the user the file paths.
+To refresh an existing dashboard, call report_refresh. It re-collects the data and keeps the old
+text. Report what changed, and if the numbers moved, offer to rewrite the text with report_build.
 Keep answers short and use tables where they help."""
 
 # ANSI colors (work in the VS Code terminal and Windows Terminal)
@@ -65,7 +69,7 @@ def audit(entry: dict):
     AUDIT_LOG.parent.mkdir(exist_ok=True)
     entry["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     with AUDIT_LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
+        f.write(scrub(json.dumps(entry)) + "\n")   # a known secret can't end up in the log
 
 
 # Servers listed with "read_only": true in servers.json (e.g. Nexus Dashboard's
@@ -77,6 +81,13 @@ READ_ONLY_SERVERS: set[str] = set()
 # Servers listed with "approval": false only write local files (the report
 # server writes to reports/), so their tools never prompt.
 LOCAL_ONLY_SERVERS: set[str] = set()
+
+
+def child_env() -> dict:
+    """Environment for the MCP servers we start. They talk to Intersight, ACI and
+    the report files, never to the AI model, so the model's credentials
+    (LLM_*) aren't handed to them."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("LLM_")}
 
 
 def is_read_only(tool, server: str = "") -> bool:
@@ -112,7 +123,7 @@ class Agent:
             return streams[0], streams[1]
         cmd = sys.executable if spec["command"] == "python" else shutil.which(spec["command"])
         params = StdioServerParameters(command=cmd, args=[str(ROOT / a) for a in spec["args"]],
-                                       env=dict(os.environ), cwd=str(ROOT))
+                                       env=child_env(), cwd=str(ROOT))
         return await self.stack.enter_async_context(stdio_client(params))
 
     async def connect(self):
@@ -179,7 +190,7 @@ class Agent:
         audit({"server": server, "tool": name, "args": args, "status": status, "ms": ms,
                "result_chars": len(text)})
         if SHOW_RESULTS:
-            flat = " ".join(text.split())  # one line, however the server formatted it
+            flat = " ".join(scrub(text).split())  # one line, however the server formatted it
             preview = flat if len(flat) < 300 else flat[:300] + " …"
             print(f"{C['dim']}  ← {status} in {ms} ms: {preview}{C['off']}")
         return text
@@ -192,7 +203,7 @@ class Agent:
             reply = await asyncio.to_thread(self.llm.chat, self.messages, self.tool_specs())
             self.messages.append(reply["raw_message"])
             if not reply["tool_calls"]:
-                print(f"\n{C['bold']}Agent:{C['off']} {reply['content']}\n")
+                print(f"\n{C['bold']}Agent:{C['off']} {scrub(reply['content'])}\n")
                 return
             for call in reply["tool_calls"]:
                 out = await self.run_tool(call)
@@ -222,7 +233,7 @@ class Agent:
             try:
                 await self.ask(q)
             except Exception as e:
-                print(f"{C['red']}Error: {e}{C['off']}")
+                print(f"{C['red']}Error: {scrub(e)}{C['off']}")
 
 
 async def main():

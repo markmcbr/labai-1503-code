@@ -1,10 +1,11 @@
 """
 test_report.py — check Lab 06's report server without the AI model: collect
-data from all three domains, then build the HTML and PDF.
+data from all three domains, build the HTML and PDF, then refresh the dashboard.
 
     python scripts/test_report.py
 
-Exit code 0 = every data source answered and both files were made.
+Exit code 0 = every data source answered, both files were made and the
+refresh worked.
 """
 from __future__ import annotations
 
@@ -47,6 +48,16 @@ async def main() -> int:
         else:
             print(f"  FAIL  PDF   {out.get('pdf_note', 'not made')}")
             problems.append("pdf")
+
+        # The dashboard can be regenerated with fresh data and no model.
+        res = await s.call_tool("report_refresh", {})
+        refreshed = json.loads(res.content[0].text)
+        ok = bool(refreshed.get("html")) and not res.isError
+        print(f"  {'PASS' if ok else 'FAIL'}  Refresh  {refreshed.get('html', '')}")
+        if ok:
+            print(f"        changes since the build: {refreshed.get('changes')}")
+        else:
+            problems.append("refresh")
     finally:
         await agent.stack.aclose()
     print("\nReport check passed." if not problems else f"\nProblems: {', '.join(problems)}")

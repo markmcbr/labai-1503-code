@@ -31,10 +31,12 @@ ENV, EXAMPLE = ROOT / ".env", ROOT / ".env.example"
 # kind: url | secret | text | path | choice:<a>/<b>
 FIELDS = [
     ("AI model", [
-        ("LLM_BASE_URL", "AI gateway address", "e.g. https://ai.example.com — the part before /openai/...", "url"),
-        ("LLM_API_KEY", "AI gateway API key", "the value sent as the api-key header", "secret"),
-        ("LLM_APP_KEY", "AI gateway app key", "the appkey value from your curl test", "secret"),
-        ("LLM_DEPLOYMENT", "Model deployment name", "as it appears in the gateway URL", "text"),
+        ("LLM_BASE_URL", "AI gateway address", "https://chat-ai.cisco.com — the part before /openai/...", "url"),
+        ("LLM_TOKEN_URL", "Token endpoint", "where the client id and secret are traded for a token", "url"),
+        ("LLM_CLIENT_ID", "Token client id", "the part before the colon in your Basic credential", "text"),
+        ("LLM_CLIENT_SECRET", "Token client secret", "the part after the colon in your Basic credential", "secret"),
+        ("LLM_APP_KEY", "AI gateway app key", "the appkey value sent inside each request", "secret"),
+        ("LLM_DEPLOYMENT", "Model deployment name", "the model name, as it appears in the gateway URL", "text"),
     ]),
     ("Intersight", [
         ("INTERSIGHT_KEY_ID", "Intersight API key ID", "the long ID shown with the read-only API key", "text"),
@@ -59,6 +61,9 @@ FIELDS = [
     ]),
 ]
 OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN"}
+# Settings that are built from others, or that older .env files still carry but
+# the lab no longer needs. A leftover CHANGE-ME in these is not a problem.
+IGNORED_WHEN_UNSET = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER"}
 LINE = re.compile(r"^(?P<key>[A-Z][A-Z0-9_]*)=(?P<rest>.*)$")
 
 
@@ -311,7 +316,7 @@ def unset_keys() -> list[str]:
     if not ENV.exists():
         return ["(no .env)"]
     return [k for k, v in read_values(ENV.read_text(encoding="utf-8").splitlines()).items() if "CHANGE-ME" in v
-            and k != "LLM_URL"]
+            and k not in IGNORED_WHEN_UNSET]
 
 
 if __name__ == "__main__":

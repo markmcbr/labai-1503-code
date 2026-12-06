@@ -1,18 +1,26 @@
 """
-Report MCP server — builds HTML + PDF environment reports.
+Report MCP server — builds a regenerable HTML + PDF dashboard.
 
 The split of work is the point of this lab:
   * CODE collects the facts. report_collect pulls data straight from
     Intersight, ACI and Nexus Dashboard and saves an exact snapshot.
-    Every table and number in the report comes from that snapshot.
+    Every table, number and KPI card comes from that snapshot.
   * The MODEL writes the story. It reads a short digest of the snapshot and
     supplies the executive summary, findings and recommendations to
     report_build. Those sections are labelled "AI-written" in the report.
 
-Two tools, always used in order:
+Three tools:
     report_collect(scope)  -> snapshot_id + digest     (reads the infrastructure)
     report_build(snapshot_id, title, executive_summary, findings, recommendations)
-                           -> reports/<name>.html and .pdf (writes local files only)
+                           -> reports/<name>.html and .pdf, plus the stable
+                              reports/dashboard.html and .pdf (local files only)
+    report_refresh()       -> re-collects the same scope and re-renders
+                              reports/dashboard.html with fresh data. The
+                              AI-written text is kept and labelled with when it
+                              was written. No model needed for the numbers.
+
+The KPI cards at the top of the dashboard show the change since the previous
+snapshot, so running it again shows what moved.
 
 PDF: Playwright drives the browser already on the jump host (Microsoft Edge),
 falling back to Edge/Chrome's own headless print. Override with
@@ -190,6 +198,82 @@ def _digest(snap: dict) -> dict:
     return d
 
 
+# ---- KPI cards (computed from the snapshot, never written by the model) -----
+
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sev_count(rows, *names) -> int:
+    return sum(1 for r in rows if str(r.get("severity", r.get("Severity", ""))).lower() in names)
+
+
+def _metrics(snap: dict) -> list[dict]:
+    """Headline numbers. kind: good_high (bigger is better), bad_high (bigger is
+    worse) or neutral. warn=True colours the card."""
+    m: list[dict] = []
+    if (h := _ok(snap, "aci_health")) is not None:
+        score = _num(((h.get("fabric") or [{}])[0]).get("cur"))
+        if score is not None:
+            m.append({"key": "aci_health", "label": "ACI fabric health", "value": score,
+                      "sub": "score out of 100", "kind": "good_high", "warn": score < 90})
+    if (f := _ok(snap, "aci_faults")) is not None:
+        hi = _sev_count(f, "critical", "major")
+        m.append({"key": "aci_faults", "label": "ACI faults", "value": len(f),
+                  "sub": f"{hi} critical or major", "kind": "bad_high", "warn": hi > 0})
+    if (a := _ok(snap, "intersight_alarms")) is not None:
+        crit = _sev_count(a, "critical")
+        m.append({"key": "isec_alarms", "label": "Intersight alarms", "value": len(a),
+                  "sub": f"{crit} critical", "kind": "bad_high", "warn": crit > 0})
+    if (s := _ok(snap, "intersight_servers")) is not None:
+        m.append({"key": "servers", "label": "UCS servers", "value": len(s), "sub": "in Intersight",
+                  "kind": "neutral", "warn": False})
+    if (n := _ok(snap, "aci_nodes")) is not None:
+        m.append({"key": "aci_nodes", "label": "ACI nodes", "value": len(n), "sub": "leaves, spines, controllers",
+                  "kind": "neutral", "warn": False})
+    return m
+
+
+def _fmt(v) -> str:
+    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+
+
+def _kpi_html(snap: dict, prev: dict | None) -> str:
+    cur = _metrics(snap)
+    if not cur:
+        return ""
+    before = {x["key"]: x["value"] for x in _metrics(prev)} if prev else {}
+    cards = []
+    for x in cur:
+        delta = ""
+        if x["key"] in before:
+            diff = x["value"] - before[x["key"]]
+            if diff == 0:
+                delta = '<span class="d d-flat">no change</span>'
+            else:
+                good = (diff > 0) == (x["kind"] == "good_high")
+                cls = "d-flat" if x["kind"] == "neutral" else ("d-good" if good else "d-bad")
+                delta = f'<span class="d {cls}">{"▲" if diff > 0 else "▼"} {diff:+g}</span>'
+        cards.append(f'<div class="kpi{" warn" if x["warn"] else ""}"><div class="kl">{E(x["label"])}</div>'
+                     f'<div class="kn">{E(_fmt(x["value"]))}</div>'
+                     f'<div class="ks">{E(x["sub"])} {delta}</div></div>')
+    since = f'<p class="muted">Changes compare with the snapshot from {E(prev["collected_at"])}.</p>' if prev else (
+        '<p class="muted">First snapshot: run the dashboard again to see what changed.</p>')
+    return f'<div class="kpis">{"".join(cards)}</div>{since}'
+
+
+def _changes(snap: dict, prev: dict | None) -> dict:
+    """Metric changes since the previous snapshot, for the model's digest."""
+    if not prev:
+        return {}
+    before = {x["key"]: x["value"] for x in _metrics(prev)}
+    return {x["label"]: {"before": _fmt(before[x["key"]]), "now": _fmt(x["value"])}
+            for x in _metrics(snap) if x["key"] in before and before[x["key"]] != x["value"]}
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def report_collect(scope: list[str] | None = None) -> dict:
     """Step 1 of building a report. Collects exact data from Intersight, ACI and
@@ -199,10 +283,48 @@ async def report_collect(scope: list[str] | None = None) -> dict:
     writing the narrative for report_build."""
     scope = [x.lower() for x in (scope or SCOPES) if x.lower() in SCOPES] or list(SCOPES)
     snap = await _collect(scope)
+    snap_id = _save_snapshot(snap)
+    out = {"snapshot_id": snap_id, "scope": scope, "digest": _digest(snap)}
+    if changes := _changes(snap, _load_snapshot((_load_spec() or {}).get("snapshot_id", ""))):
+        out["changes_since_last_dashboard"] = changes
+    return out
+
+
+def _save_snapshot(snap: dict) -> str:
     snap_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     SNAPSHOTS.mkdir(parents=True, exist_ok=True)
     (SNAPSHOTS / f"{snap_id}.json").write_text(json.dumps(snap, default=str, indent=1), encoding="utf-8")
-    return {"snapshot_id": snap_id, "scope": scope, "digest": _digest(snap)}
+    return snap_id
+
+
+SNAP_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+
+
+def _load_snapshot(snap_id: str) -> dict | None:
+    if not SNAP_ID.fullmatch(snap_id or ""):
+        return None
+    path = SNAPSHOTS / f"{snap_id}.json"
+    if not path.exists():
+        return None
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    snap["id"] = snap_id
+    return snap
+
+
+# The dashboard's saved state: what it was built from, and the AI-written text.
+SPEC = REPORTS / ".dashboard.json"
+
+
+def _load_spec() -> dict | None:
+    try:
+        return json.loads(SPEC.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _save_spec(spec: dict) -> None:
+    REPORTS.mkdir(exist_ok=True)
+    SPEC.write_text(json.dumps(spec, indent=1), encoding="utf-8")
 
 
 # =========================================================================
@@ -413,6 +535,15 @@ tr { break-inside: avoid; } code { font-size: 11px; word-break: break-all; }
 ul { margin: 4px 0; padding-left: 20px; }
 footer { margin-top: 28px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); padding-top: 6px; }
 h2, h3 { break-after: avoid; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.kpi { border: 1px solid var(--line); border-top: 4px solid #3a9d5d; border-radius: 6px; padding: 8px 12px;
+       background: var(--soft); break-inside: avoid; }
+.kpi.warn { border-top-color: #d9822b; background: #fff6ec; }
+.kpi .kl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.kpi .kn { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.kpi .ks { font-size: 11px; color: var(--muted); }
+.d { font-weight: 600; white-space: nowrap; } .d-good { color: #2a7d46; } .d-bad { color: #b3321d; } .d-flat { color: var(--muted); }
+.stale { background: #f7e3a6; border-radius: 4px; padding: 1px 6px; font-size: 11px; margin-left: 6px; }
 """
 
 
@@ -436,16 +567,19 @@ def _paragraphs(text: str) -> str:
     return "".join(out)
 
 
-def _render(snap: dict, title: str, summary: str, findings: list[str], recs: list[str]) -> str:
+def _render(snap: dict, title: str, summary: str, findings: list[str], recs: list[str],
+            prev: dict | None = None, stale_note: str = "") -> str:
     scope = snap["scope"]
     b = [f'<div class="cover"><h1>{E(title)}</h1>'
          f'<p class="meta">Generated {E(_now())} · data collected {E(snap["collected_at"])} · '
          f'scope: {E(", ".join(scope))}</p></div>']
 
+    b.append(_kpi_html(snap, prev))
+    stale = f'<span class="stale">{E(stale_note)}</span>' if stale_note else ""
     b.append('<h2>Executive summary</h2><div class="ai"><span class="tag">AI-written · verify against the '
-             'data below</span>' + _paragraphs(summary) + "</div>")
+             'data below</span>' + stale + _paragraphs(summary) + "</div>")
     if findings or recs:
-        b.append('<h2>Findings and recommendations</h2><div class="ai"><span class="tag">AI-written</span>')
+        b.append('<h2>Findings and recommendations</h2><div class="ai"><span class="tag">AI-written</span>' + stale)
         if findings:
             b.append("<h3>Findings</h3><ul>" + "".join(f"<li>{E(f)}</li>" for f in findings) + "</ul>")
         if recs:
@@ -579,28 +713,76 @@ async def report_build(snapshot_id: str, title: str, executive_summary: str,
     executive_summary: 3-6 sentences, plain text, written from the digest.
     findings / recommendations: short one-line items. Use only facts from the
     digest; tables with the exact data are added automatically."""
-    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", snapshot_id or ""):
-        raise ValueError("Unknown snapshot_id. Call report_collect first and use the id it returns.")
-    path = SNAPSHOTS / f"{snapshot_id}.json"
-    if not path.exists():
-        raise ValueError(f"Snapshot {snapshot_id} not found. Call report_collect first.")
-    snap = json.loads(path.read_text(encoding="utf-8"))
-    snap["id"] = snapshot_id
+    snap = _load_snapshot(snapshot_id)
+    if snap is None:
+        raise ValueError(f"Snapshot {snapshot_id!r} not found. Call report_collect first and "
+                         "use the snapshot_id it returns.")
+
+    # Compare with whatever the dashboard last showed (unless that is this snapshot).
+    last = _load_spec() or {}
+    prev_id = last.get("previous_id", "") if last.get("snapshot_id") == snapshot_id else last.get("snapshot_id", "")
+    prev = _load_snapshot(prev_id)
 
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "report"
     stem = f"{snapshot_id[:15]}-{slug}"
+    html = _render(snap, title, executive_summary, findings or [], recommendations or [], prev)
+    out = await _write_outputs(html, stem)
+
+    # Keep a copy under a fixed name, so there's always one file to open or share.
+    for ext in ("html", "pdf"):
+        if (src := REPORTS / f"{stem}.{ext}").exists():
+            shutil.copyfile(src, REPORTS / f"dashboard.{ext}")
+    out["dashboard"] = str(REPORTS / "dashboard.html")
+
+    _save_spec({"snapshot_id": snapshot_id, "previous_id": prev_id, "title": title, "scope": snap["scope"],
+                "summary": executive_summary, "findings": findings or [],
+                "recommendations": recommendations or [], "narrative_at": _now()})
+    return out
+
+
+async def _write_outputs(html: str, stem: str) -> dict:
+    """Write reports/<stem>.html and .pdf. Returns their paths (or why there's no PDF)."""
     REPORTS.mkdir(exist_ok=True)
     html_path, pdf_path = REPORTS / f"{stem}.html", REPORTS / f"{stem}.pdf"
-    html_path.write_text(_render(snap, title, executive_summary, findings or [], recommendations or []),
-                         encoding="utf-8")
+    html_path.write_text(html, encoding="utf-8")
     pdf_problem = await _print_pdf(html_path, pdf_path)
     out = {"html": str(html_path)}
     if pdf_problem:
         out["pdf_note"] = pdf_problem
+        pdf_path.unlink(missing_ok=True)        # don't leave an older dashboard PDF beside new HTML
     else:
         out["pdf"] = str(pdf_path)
     if os.getenv("REPORT_AUTO_OPEN", "false").lower() == "true" and os.name == "nt":
         os.startfile(str(html_path))  # noqa: S606 — opens in the default browser on Windows
+    return out
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+async def report_refresh() -> dict:
+    """Regenerates the dashboard (reports/dashboard.html and .pdf) with fresh
+    data, using the same title and scope as the last report_build. All numbers,
+    tables and KPI cards are re-collected from the infrastructure; the
+    AI-written text is kept and marked with when it was written. The result
+    lists 'changes' since the previous snapshot. If the numbers moved enough
+    that the text is out of date, call report_build with the new snapshot_id
+    and updated text. Writes local files only."""
+    spec = _load_spec()
+    if not spec:
+        raise ValueError("There is no dashboard to refresh yet. Build one first with "
+                         "report_collect and report_build.")
+    prev = _load_snapshot(spec["snapshot_id"])
+    snap = await _collect(spec["scope"])
+    new_id = _save_snapshot(snap)
+    snap["id"] = new_id
+    note = f"written {spec['narrative_at']} from earlier data. Ask the agent to rewrite it"
+    html = _render(snap, spec["title"], spec["summary"], spec["findings"], spec["recommendations"],
+                   prev, stale_note=note)
+    out = await _write_outputs(html, "dashboard")
+    spec["previous_id"], spec["snapshot_id"] = spec["snapshot_id"], new_id
+    _save_spec(spec)
+    out["snapshot_id"] = new_id
+    out["changes"] = _changes(snap, prev) or "no change in the headline numbers"
+    out["digest"] = _digest(snap)
     return out
 
 

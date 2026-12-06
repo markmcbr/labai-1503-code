@@ -1,0 +1,217 @@
+"""
+test_llm_auth.py — offline check of the token handling. No real accounts needed:
+a small fake server plays both the token endpoint and the chat endpoint.
+
+    python tests/test_llm_auth.py
+
+Covers: the Basic header, token parsing, reuse, refresh before expiry, the
+retry after a 401, error causes, and that secrets never show up in errors.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "agent"))
+
+CLIENT_ID, CLIENT_SECRET, APP_KEY = "client-abc", "s3cret-value-123", "appkey-value-456"
+GOOD_BASIC = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+
+
+class Fake(BaseHTTPRequestHandler):
+    """/token issues token-1, token-2, ...; /chat accepts only the newest token."""
+    issued = 0
+    expires_in = 3600
+    reject_chat_once = False
+    seen_chat_bodies: list = []
+    seen_chat_auth: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(n).decode()
+        if self.path == "/token":
+            if self.headers.get("Authorization") != f"Basic {GOOD_BASIC}" or "grant_type=client_credentials" not in raw:
+                # Echoes what it was sent, on purpose, to prove redact() hides it
+                sent = (self.headers.get("Authorization") or "").replace("Basic ", "")
+                try:
+                    sent = base64.b64decode(sent).decode()
+                except Exception:
+                    pass
+                return self._send(401, {"error": "invalid_client", "detail": f"bad creds {sent}"})
+            Fake.issued += 1
+            return self._send(200, {"token_type": "Bearer", "expires_in": Fake.expires_in,
+                                    "access_token": f"token-{Fake.issued}-xyz", "scope": "customscope"})
+        if self.path == "/chat/completions":
+            Fake.seen_chat_auth.append(self.headers.get("Authorization"))
+            Fake.seen_chat_bodies.append(json.loads(raw))
+            if Fake.reject_chat_once:
+                Fake.reject_chat_once = False
+                return self._send(401, {"error": "token expired"})
+            if self.headers.get("Authorization") != f"Bearer token-{Fake.issued}-xyz":
+                return self._send(401, {"error": "stale token"})
+            return self._send(200, {"choices": [{"message": {"role": "assistant", "content": "READY"}}]})
+        self._send(404, {})
+
+
+class AuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), Fake)
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        Fake.issued, Fake.expires_in, Fake.reject_chat_once = 0, 3600, False
+        Fake.seen_chat_bodies, Fake.seen_chat_auth = [], []
+        for k in [k for k in os.environ if k.startswith("LLM_")]:
+            del os.environ[k]
+        os.environ.update({
+            "LLM_URL": f"{self.base}/chat/completions", "LLM_FORMAT": "openai", "LLM_SEND_MODEL": "false",
+            "LLM_TOKEN_URL": f"{self.base}/token", "LLM_CLIENT_ID": CLIENT_ID,
+            "LLM_CLIENT_SECRET": CLIENT_SECRET, "LLM_APP_KEY": APP_KEY,
+            "LLM_APP_KEY_FIELD": "user", "LLM_APP_KEY_JSON_KEY": "appkey"})
+
+    def provider(self, **kw):
+        from llm_auth import TokenProvider
+        return TokenProvider(url=f"{self.base}/token", client_id=CLIENT_ID,
+                             client_secret=CLIENT_SECRET, **kw)
+
+    def test_fetch_and_reuse(self):
+        p = self.provider()
+        t = p.get()
+        self.assertEqual(t, "token-1-xyz")
+        self.assertEqual(p.get(), t)                 # reused, not fetched again
+        self.assertEqual(p.fetches, 1)
+        self.assertEqual((p.expires_in, p.token_type, p.token_scope), (3600, "Bearer", "customscope"))
+        self.assertNotIn(t, p.describe())            # describe() never shows the token
+
+    def test_refresh_when_close_to_expiry(self):
+        Fake.expires_in = 100
+        p = self.provider(margin=300)                # margin larger than the lifetime
+        p.get()
+        p.get()
+        self.assertEqual(p.fetches, 2)               # every call refreshes
+
+    def test_force_refresh(self):
+        p = self.provider()
+        p.get()
+        self.assertEqual(p.get(force=True), "token-2-xyz")
+
+    def test_bad_credentials(self):
+        from llm_auth import TokenError, TokenProvider
+        p = TokenProvider(url=f"{self.base}/token", client_id=CLIENT_ID, client_secret="wrong-secret-999")
+        with self.assertRaises(TokenError) as cm:
+            p.get()
+        self.assertEqual(cm.exception.kind, "credentials")
+        self.assertIn("HTTP 401", str(cm.exception))
+        self.assertNotIn("wrong-secret-999", str(cm.exception))   # the fake server echoed it; redact() hid it
+
+    def test_unreachable(self):
+        from llm_auth import TokenError, TokenProvider
+        p = TokenProvider(url="http://127.0.0.1:9/token", client_id=CLIENT_ID,
+                          client_secret=CLIENT_SECRET, timeout=3)
+        with self.assertRaises(TokenError) as cm:
+            p.get()
+        self.assertEqual(cm.exception.kind, "network")
+
+    def test_no_credentials(self):
+        from llm_auth import TokenError, TokenProvider
+        with self.assertRaises(TokenError) as cm:
+            TokenProvider(url=f"{self.base}/token").get()
+        self.assertEqual(cm.exception.kind, "config")
+
+    def test_basic_auth_value_works_too(self):
+        from llm_auth import TokenProvider
+        self.assertEqual(TokenProvider(url=f"{self.base}/token", basic_auth=GOOD_BASIC).get(), "token-1-xyz")
+
+    def test_chat_sends_bearer_and_app_key(self):
+        from llm import LLM
+        reply = LLM().chat([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(reply["content"], "READY")
+        self.assertEqual(Fake.seen_chat_auth, ["Bearer token-1-xyz"])
+        self.assertEqual(json.loads(Fake.seen_chat_bodies[0]["user"]), {"appkey": APP_KEY})
+
+    def test_chat_retries_once_after_401(self):
+        from llm import LLM
+        llm = LLM()
+        llm.chat([{"role": "user", "content": "hi"}], [])
+        Fake.reject_chat_once = True                 # gateway says 401 once
+        self.assertEqual(llm.chat([{"role": "user", "content": "hi"}], [])["content"], "READY")
+        self.assertEqual(llm.tokens.fetches, 2)      # a new token was fetched for the retry
+
+    def test_chat_error_hides_secrets(self):
+        from llm import LLM
+        llm = LLM()
+        llm.chat([{"role": "user", "content": "hi"}], [])
+        llm.tokens._token = "stale"                  # force a stale token with no 401 recovery possible
+        Fake.issued = 99                             # server now expects token-99
+        os.environ["LLM_URL"] = f"{self.base}/nope"  # 404
+        llm.url = os.environ["LLM_URL"]
+        with self.assertRaises(RuntimeError) as cm:
+            llm.chat([{"role": "user", "content": "hi"}], [])
+        msg = str(cm.exception)
+        for secret in (CLIENT_SECRET, APP_KEY, GOOD_BASIC):
+            self.assertNotIn(secret, msg)
+
+    def test_redact(self):
+        from llm_auth import redact, register_secret
+        register_secret("my-long-secret")
+        self.assertEqual(redact("a my-long-secret b"), "a *** b")
+        self.assertTrue(len(redact("x" * 1000, limit=50)) <= 52)
+
+    def test_audit_log_scrubs_known_secrets(self):
+        import tempfile
+        import main
+        from llm_auth import register_env_secrets
+        register_env_secrets()                       # picks up LLM_CLIENT_SECRET and LLM_APP_KEY from the environment
+        main.AUDIT_LOG = Path(tempfile.mkdtemp()) / "audit.jsonl"
+        main.audit({"server": "aci", "tool": "t", "args": {"note": f"x {CLIENT_SECRET} y {APP_KEY}"},
+                    "status": "ok"})
+        line = main.AUDIT_LOG.read_text()
+        self.assertNotIn(CLIENT_SECRET, line)
+        self.assertNotIn(APP_KEY, line)
+        self.assertIn("***", line)
+        self.assertEqual(json.loads(line)["tool"], "t")   # still valid JSON
+
+    def test_mcp_servers_do_not_inherit_model_credentials(self):
+        import main
+        os.environ["APIC_URL"] = "https://apic.example"
+        env = main.child_env()
+        self.assertEqual(env["APIC_URL"], "https://apic.example")   # lab settings still pass through
+        self.assertFalse([k for k in env if k.startswith("LLM_")])  # model credentials do not
+        del os.environ["APIC_URL"]
+
+    def test_static_key_still_works_without_client_credentials(self):
+        from llm import LLM
+        for k in ("LLM_CLIENT_ID", "LLM_CLIENT_SECRET"):
+            del os.environ[k]
+        os.environ["LLM_API_KEY"] = "static-key-123"
+        llm = LLM()
+        self.assertIsNone(llm.tokens)
+        self.assertEqual(llm._headers()["Authorization"], "Bearer static-key-123")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

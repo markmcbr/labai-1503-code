@@ -121,4 +121,9 @@ Type `/quit` to exit.
 | `call_tool` | The cyan `→` lines |
 | Least privilege | No write tools + read-only key |
 
+> 🔌 **What the API gave us:** Intersight's REST API is a well-defined, signed,
+> read-only interface: an API key ID and a secret key sign each request, and
+> the key's role decides what it can read. Wrapping it as six MCP tools took
+> a few lines each.
+
 **Next:** Lab 02 — add the ACI server and monitor the fabric.

@@ -4,6 +4,8 @@ lab_menu.py — one menu for every lab test, so nothing has to be typed.
 Start it from the repo root with:   .\\lab.cmd            (Windows)
                                      python scripts/lab_menu.py
 Skip the menu and run everything:    .\\lab.cmd full
+Quick check before the lab starts:   .\\lab.cmd preflight  (token, model, Intersight, ACI, ND; ~1 min)
+Just get a token:                    .\\lab.cmd token       (add --refresh to test a refresh)
 Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
 
 Each option runs the same scripts the test plan describes, shows their
@@ -152,6 +154,8 @@ def t_network():
     targets = {"APIC": env.get("APIC_URL"), "Nexus Dashboard": env.get("ND_URL"),
                "Intersight": env.get("INTERSIGHT_BASE_URL") or "https://intersight.com",
                "AI gateway": env.get("LLM_BASE_URL") or env.get("LLM_URL")}
+    if env.get("LLM_TOKEN_URL"):          # the token host is separate from the chat host
+        targets["Token endpoint"] = env["LLM_TOKEN_URL"]
     t0, bad = time.time(), []
     table = Table(show_header=True, header_style="bold")
     for col in ("System", "Host", "Port", "Result"):
@@ -200,8 +204,14 @@ def t_vnics():
                check=lambda out: "MacAddress" in out)
 
 
+def t_token(refresh: bool = False):
+    """Fetch the AI gateway token. Shows PASS and how long it lasts, never the token."""
+    return run("AI token" + (" (refresh test)" if refresh else ""),
+               ["scripts/test_token.py"] + (["--refresh"] if refresh else []))
+
+
 def t_model():
-    return run("AI model (chat + tool calling)", ["scripts/test_llm_toolcall.py"])
+    return run("AI model (token + chat + tool calling)", ["scripts/test_llm_toolcall.py"])
 
 
 QUESTIONS = {
@@ -245,6 +255,24 @@ def t_report_agent():
                check=lambda out: "report_build" in out and ".html" in out)
 
 
+def t_seed_faults():
+    return run("ACI seed: Lab 02 faults (tenant legacy)", ["scripts/seed_aci_faults.py"])
+
+
+def t_seed_endpoints():
+    name = ask("Intersight server name for Lab 05", settings().get("server_name", ""))
+    if not name:
+        return record("ACI seed: Lab 05 endpoints", "SKIP", 0, "no server name given")
+    save_setting("server_name", name)
+    return run(f"ACI seed: Lab 05 endpoints ({name})", ["scripts/seed_aci_endpoints.py", "--server", name])
+
+
+def t_seed_remove():
+    a = run("ACI seed: remove tenant legacy", ["scripts/seed_aci_faults.py", "--remove"])
+    b = run("ACI seed: remove tenant prod", ["scripts/seed_aci_endpoints.py", "--remove"])
+    return "PASS" if a == b == "PASS" else "FAIL"
+
+
 def t_bootstrap(dry: bool):
     return run("ACI fabric bootstrap" + (" (dry run)" if dry else ""),
                ["scripts/bootstrap_aci_fabric.py"] + (["--dry-run"] if dry else []))
@@ -274,6 +302,7 @@ def full_run(include_writes: bool | None = None, include_agent: bool = True):
         run(f"Intersight vNIC MACs ({name})",
             ["scripts/mcp_probe.py", "intersight", "intersight_get_server_nics", f"name={name}"],
             check=lambda out: "MacAddress" in out)
+    t_token()
     t_model()
     if include_agent:
         for server in QUESTIONS:
@@ -287,13 +316,43 @@ def full_run(include_writes: bool | None = None, include_agent: bool = True):
     console.print(f"\nResults saved to [bold]{path.relative_to(ROOT)}[/]")
 
 
-def save_results(rows: list[dict], seconds: float) -> Path:
+def preflight():
+    """The quick check before a lab starts: one layer at a time, no agent
+    questions, no ACI writes, no report. Stops early when .env isn't filled in;
+    skips the model when there is no token. Saves a results file like the full run."""
+    start, t0 = len(session), time.time()
+    console.print(Panel("Pre-flight — token, model, Intersight, ACI and Nexus Dashboard. About a minute.",
+                        style="bold cyan"))
+    if t_lab_check("env") == "FAIL":
+        console.print("\n[yellow]Fill in .env first (menu s, or .\\lab.cmd setup), then run this again.[/]")
+        return "FAIL"
+    t_network()
+    if t_token() == "PASS":
+        t_model()
+    else:
+        record("AI model (token + chat + tool calling)", "SKIP", 0, "needs a token first")
+    for only in ("intersight", "aci", "nd"):
+        t_lab_check(only)
+    rows = session[start:]
+    path = save_results(rows, time.time() - t0, kind="Pre-flight", suffix="_preflight")
+    summary(rows)
+    fails = [r["step"] for r in rows if r["status"] == "FAIL"]
+    if fails:
+        console.print(Panel("[bold red]Not ready.[/] Fix the FAIL lines above, then run the pre-flight again.",
+                            expand=False))
+    else:
+        console.print(Panel("[bold green]Ready.[/] Every lab system answered.", expand=False))
+    console.print(f"\nResults saved to [bold]{path.relative_to(ROOT)}[/]")
+    return "FAIL" if fails else "PASS"
+
+
+def save_results(rows: list[dict], seconds: float, kind: str = "Lab test run", suffix: str = "") -> Path:
     RUNS.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y-%m-%d_%H%M")
-    path = RUNS / f"{stamp}.md"
+    path = RUNS / f"{stamp}{suffix}.md"
     env = dotenv_values(ROOT / ".env")
     passed = sum(r["status"] == "PASS" for r in rows)
-    lines = [f"# Lab test run — {dt.datetime.now():%Y-%m-%d %H:%M}", "",
+    lines = [f"# {kind} — {dt.datetime.now():%Y-%m-%d %H:%M}", "",
              f"- Host: {socket.gethostname()}",
              f"- APIC: {env.get('APIC_URL', '?')} · ND: {env.get('ND_URL', '?')}",
              f"- Model: {env.get('LLM_DEPLOYMENT') or env.get('LLM_MODEL', '?')}",
@@ -464,6 +523,10 @@ def build_menus():
         ("2", "Bootstrap — dry run (what it would register)", lambda: t_bootstrap(True)),
         ("3", "Bootstrap — register switches and wait until active", lambda: t_bootstrap(False)),
         ("4", "ACI write-path test (creates and deletes a test tenant)", t_aci_writes),
+        ("-", "", None),
+        ("5", "Seed Lab 02 faults (a tenant 'legacy' with deliberate mistakes)", t_seed_faults),
+        ("6", "Seed Lab 05 endpoints (the Lab 05 server's vNIC MACs, as static endpoints)", t_seed_endpoints),
+        ("7", "Remove the seeded tenants (legacy and prod)", t_seed_remove),
     ]
     agent_menu = [
         ("1", "Intersight question", lambda: t_agent("intersight")),
@@ -487,6 +550,8 @@ def build_menus():
         ("e", "Edit .env in an editor", u_edit_env),
         ("2", "Show the last 15 audit log entries", u_audit),
         ("3", "Saved test runs (opens the latest)", u_results),
+        ("t", "Token refresh test (proves a long session survives the token expiring)",
+         lambda: t_token(refresh=True)),
         ("4", "Update the lab (git pull)", u_git_pull),
         ("5", "Re-run setup (packages, .env)", u_setup),
         ("6", "This session's results", lambda: summary(session) if session else console.print("Nothing run yet.")),
@@ -494,11 +559,14 @@ def build_menus():
     return [
         ("1", "[bold]Full test run[/] — everything below, saved to a results file", full_run),
         ("-", "", None),
+        ("p", "[bold]Pre-flight[/] — token, model, Intersight, ACI, Nexus Dashboard (about a minute)", preflight),
+        ("g", "Get the AI token (shows how long it lasts, never the token)", t_token),
+        ("-", "", None),
         ("2", "Lab check (the 5 PASS lines attendees see)", t_lab_check),
         ("3", "Network reachability", t_network),
         ("4", "ACI fabric  ›", sub("ACI fabric", aci_menu)),
         ("5", "MCP servers  ›", sub("MCP servers (no AI model)", mcp_menu)),
-        ("6", "AI model test", t_model),
+        ("6", "AI model test (token + chat + tool calling)", t_model),
         ("7", "Agent  ›", sub("Agent", agent_menu)),
         ("8", "Reports  ›", sub("Reports", report_menu)),
         ("-", "", None),
@@ -513,6 +581,11 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
         env_setup.run(all_fields="--all" in sys.argv)
         return
+    if len(sys.argv) > 1 and sys.argv[1] in ("preflight", "--preflight"):
+        sys.exit(0 if preflight() == "PASS" else 1)
+    if len(sys.argv) > 1 and sys.argv[1] == "token":
+        t_token(refresh="--refresh" in sys.argv)
+        sys.exit(0 if all(r["status"] != "FAIL" for r in session) else 1)
     if len(sys.argv) > 1 and sys.argv[1] in ("full", "--full"):
         full_run(include_writes="--no-writes" not in sys.argv, include_agent="--no-agent" not in sys.argv)
         sys.exit(0 if all(r["status"] != "FAIL" for r in session) else 1)

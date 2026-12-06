@@ -5,13 +5,22 @@ each pod during staging. It tests one layer at a time, so when something
 fails you know exactly which layer broke:
 
 ```
-1 Jump host → 2 .env → 3 Network → 4 API login → 5 MCP (no AI) → 6 AI model → 7 Agent → 8 Write path → 9 Report → 10 Final check
+1 Jump host → 2 .env → 3 Network → 4 API login → 5 MCP (no AI) → 6 AI token + model → 7 Agent → 8 Write path → 9 Report → 10 Final check
 ```
 
 Don't skip ahead. Each step assumes the ones before it passed.
 
 Placeholders: `<APIC_IP>`, `<ND_IP>`, `<LLM_HOST>` (your AI gateway's host
-name, the part of `LLM_BASE_URL` after `https://`).
+name, the part of `LLM_BASE_URL` after `https://`), `<TOKEN_HOST>` (the host
+of `LLM_TOKEN_URL`, `id.cisco.com`).
+
+**Short on time?** Run the pre-flight once the repo is cloned and `.env` is
+filled in. It checks the token, the model, Intersight, ACI and Nexus
+Dashboard in about a minute and tells you which layer failed:
+
+```powershell
+.\lab.cmd preflight
+```
 
 ---
 
@@ -27,16 +36,18 @@ cd C:\lab\ai-dc-agent-lab
 
 | Menu option | Covers |
 |-------------|--------|
+| **p Pre-flight** | Steps 2, 3, 4 and 6 in about a minute: `.env`, network, token, model, Intersight, ACI, Nexus Dashboard. No agent questions, no ACI writes, no report. Stops early if `.env` isn't filled in; skips the model if there's no token. Saves `logs\test-runs\<date>_preflight.md`. Also: `.\lab.cmd preflight` |
+| g Get the AI token | Step 6, token only. Shows how long it lasts, never the token. Also: `.\lab.cmd token` |
 | **1 Full test run** | Steps 3–10 unattended (asks once whether to include the ACI write test). Saves `logs\test-runs\<date>.md` with every result. Also: `.\lab.cmd full` |
 | 2 Lab check | The five PASS lines (Step 10) |
-| 3 Network reachability | Step 3 |
+| 3 Network reachability | Step 3 (includes the token host) |
 | 4 ACI fabric › | Fabric membership, bootstrap dry run, bootstrap (Step 4b), ACI write-path test (Step 8, scripted) |
 | 5 MCP servers › | Step 5: list tools, standard tool calls, Lab 05 vNIC MACs, any tool |
-| 6 AI model test | Step 6 |
+| 6 AI model test | Step 6: token, then plain chat, then tool calling |
 | 7 Agent › | Step 7 questions, Lab 05 cross-domain, Lab 06 report, interactive chat |
 | 8 Reports › | Step 9: report without AI, report through the agent, open latest |
 | s Set up .env | Step 2: fill in anything still `CHANGE-ME` |
-| u Utilities › | Review every setting, edit `.env` by hand, audit log, saved runs, `git pull`, re-run setup |
+| u Utilities › | Review every setting, edit `.env` by hand, audit log, saved runs, token refresh test (`t`), `git pull`, re-run setup |
 
 The steps below are the same tests done by hand. They're useful for seeing
 exactly what each one does, or for debugging a failure.
@@ -103,7 +114,7 @@ To edit by hand instead, run `code .env`. What goes where:
 
 | Section | What to enter |
 |---------|---------------|
-| AI model | `LLM_BASE_URL` (your gateway, e.g. `https://ai.example.com`, no trailing slash), `LLM_API_KEY` (your `api-key` header value) and `LLM_APP_KEY` (the `appkey` value). `LLM_URL` is built from the base URL and `LLM_DEPLOYMENT`; change the deployment only to use another model. |
+| AI model | `LLM_BASE_URL` (`https://chat-ai.cisco.com`, no trailing slash), `LLM_CLIENT_ID` and `LLM_CLIENT_SECRET` (the two halves of the Basic credential: base64 of `client_id:client_secret`), and `LLM_APP_KEY`. `LLM_TOKEN_URL` is already set to the Cisco token endpoint. `LLM_URL` is built from the base URL and `LLM_DEPLOYMENT` (the model name); change the deployment only to use another model. The agent fetches a token from the client credentials itself, so there is no token to paste. |
 | Intersight | `INTERSIGHT_KEY_ID`, and save the secret key as `C:\lab\keys\intersight.pem` (or change the path). |
 | ACI | `APIC_URL=https://<APIC_IP>`, `APIC_USER`, `APIC_PASSWORD` |
 | Nexus Dashboard | `ND_URL=https://<ND_IP>` (no trailing slash), `ND_USER`, `ND_API_KEY` |
@@ -121,9 +132,10 @@ Test-NetConnection <APIC_IP>        -Port 443 | Select ComputerName, TcpTestSucc
 Test-NetConnection <ND_IP>          -Port 443 | Select ComputerName, TcpTestSucceeded
 Test-NetConnection intersight.com   -Port 443 | Select ComputerName, TcpTestSucceeded
 Test-NetConnection <LLM_HOST>       -Port 443 | Select ComputerName, TcpTestSucceeded
+Test-NetConnection <TOKEN_HOST>     -Port 443 | Select ComputerName, TcpTestSucceeded
 ```
 
-✅ `TcpTestSucceeded : True` on all four.
+✅ `TcpTestSucceeded : True` on all five.
 ❌ `False` is a routing, firewall, or proxy problem, not a lab-code problem.
 If the jump host uses a proxy for internet access, Intersight and the model
 may fail here and still work through the proxy; carry on to Step 4 and
@@ -213,22 +225,40 @@ python scripts\mcp_probe.py intersight intersight_get_server_nics name=<SERVER_N
 it goes into Lab 05. If this returns `[]`, tell me; the vNIC lookup needs
 adjusting for your Intersight setup.
 
-## Step 6 — AI model (3 min)
+## Step 6 — AI token and model (3 min)
+
+The gateway wants a short-lived token (valid about an hour), not a fixed
+key. The agent trades the client id and secret from `.env` for one, keeps it
+in memory only, and fetches a new one a few minutes before it expires. Check
+the token on its own first:
+
+```powershell
+python scripts\test_token.py
+```
+
+✅ `PASS  Bearer token, valid 3600s, scope ...`. It never prints the token.
+(Menu: `g`, or `.\lab.cmd token`.)
+
+Then the model:
 
 ```powershell
 python scripts\test_llm_toolcall.py
 ```
 
-It runs two tests with the agent's own model code:
+It runs three tests with the agent's own model code:
 
+0. **Token:** the same token step the agent uses.
 1. **Plain chat:** the same quantum-computing question as your curl test.
-   An answer means the URL, `api-key` header and app key are right.
+   An answer means the URL, token and app key are right.
 2. **Tool calling:** the model is offered one tool and must ask to call it.
    The agent can't use MCP without this.
 
 Expected:
 
 ```
+Test 0 — token
+  PASS  Bearer token, valid 3600s, scope customscope
+
 Test 1 — plain chat
   PASS  Quantum computing uses qubits, which ...
 
@@ -238,15 +268,31 @@ Test 2 — tool calling
 The model is ready for the agent.
 ```
 
+A failure names the layer, so you know whether to look at the token, the chat
+call or tool calling:
+
 | Result | Do this |
 |--------|---------|
-| Test 1 FAIL, HTTP 401 / 403 | `LLM_API_KEY` or `LLM_APP_KEY` is wrong. Run your curl test with the same values to compare. |
+| Token FAIL, `refused the client credentials` (HTTP 400 / 401 / 403) | `LLM_CLIENT_ID` / `LLM_CLIENT_SECRET` are wrong. The Basic value in your curl test is base64 of `client_id:client_secret`; split it and re-enter both with `.\lab.cmd setup --all`. |
+| Token FAIL, `could not reach` | No route to `<TOKEN_HOST>`: network, VPN or proxy. Check Step 3. |
+| Token FAIL, `no access_token` | Check `LLM_TOKEN_URL`, and set `LLM_TOKEN_SCOPE` if the endpoint needs a scope. |
+| Test 1 FAIL, HTTP 401 / 403 (token was fine) | The gateway refused the call: check `LLM_APP_KEY`, and `LLM_TOKEN_SCOPE`. The agent already retries once with a new token, so this isn't an expired token. |
 | Test 1 FAIL, HTTP 400 mentioning `model` | Leave `LLM_SEND_MODEL=false`; the deployment name in the URL picks the model. |
-| Test 1 FAIL, HTTP 404 or asks for `api-version` | Set `LLM_API_VERSION` to the version the gateway wants. |
+| Test 1 FAIL, HTTP 404 or asks for `api-version` | Check `LLM_BASE_URL` and `LLM_DEPLOYMENT`, or set `LLM_API_VERSION` to the version the gateway wants. |
 | Test 2 FAIL, HTTP 400 on `tools` | The gateway won't pass tools to this deployment. **Send me the output**; this is the one blocker for the lab. |
 | Test 2 FAIL, `no tool call` | The model answered in text instead. Send me the output. |
 
-✅ Then: `python scripts\check_lab.py --only llm` → `PASS AI model model replied: READY`
+**Token refresh.** A lab session can outlast a token, so prove the refresh path
+once before the event:
+
+```powershell
+python scripts\test_token.py --refresh
+```
+
+✅ It forces a refresh, then makes two model calls that each need a new token.
+All lines `PASS`. (Menu: `u` › `t`.)
+
+✅ Then: `python scripts\check_lab.py --only llm` → `PASS AI model model replied: READY (token ok, 3600s)`
 
 ## Step 7 — Agent end to end, read only (5 min)
 
@@ -330,7 +376,19 @@ instead, the PDF step failed (the HTML is still fine):
 | `Playwright: ... msedge ...` and `no Edge or Chrome found` | Set `REPORT_BROWSER` in `.env` to the full path of `msedge.exe` |
 | `Playwright: No module named 'playwright'` | Re-run `scripts\setup.ps1` (it installs `requirements.txt`) |
 
-Open both and check they render, especially the **topology** section:
+The build also keeps a copy as `reports\dashboard.html` and `dashboard.pdf`.
+Check that the refresh works without the model:
+
+```powershell
+python scripts\mcp_probe.py report report_refresh
+```
+
+✅ `OK`, a new `snapshot_id`, and `changes`: either the numbers that moved or
+`no change in the headline numbers`. `reports\dashboard.html` now shows a
+"written ... from earlier data" label on the AI-written boxes.
+
+Open both and check they render, especially the KPI cards at the top and the
+**topology** section:
 
 ```powershell
 ii (Get-ChildItem reports\*.html | Sort-Object LastWriteTime | Select-Object -Last 1)
@@ -376,7 +434,7 @@ Pod: ____        Date: ____
 [ ] 4b Fabric     bootstrap done: __ spines / __ leaves active
 [ ] 5 MCP probe   intersight __ tools / aci 22 tools / nd __ tools
                   vNIC MACs returned for server: ________
-[ ] 6 Model       plain chat PASS / tool call PASS
+[ ] 6 Token+model token PASS (__s) / refresh PASS / plain chat PASS / tool call PASS
 [ ] 7 Agent       intersight / aci / nd / all three
 [ ] 8 Write path  create / protected block / delete / audit log
 [ ] 9 Report      collect all ok / HTML / PDF / ACI diagram / ND topology: diagram or table
@@ -400,3 +458,7 @@ Notes:
 | ND tools return empty anomalies | Nothing happened in the last 2 hours. Ask for a longer window, or stage a link flap in CML. |
 | Agent loops and stops after 12 steps | The model kept calling tools. Send me the output; usually a tool description needs tightening. |
 | Write tool runs with no approval prompt | `AGENT_AUTO_APPROVE=true` in `.env`. Set it back to `false`. |
+| Model worked, then `LLM HTTP 401` mid-session | The token expired and the retry also failed: the client credentials were revoked or changed. Run `.\lab.cmd token`. |
+| `token endpoint refused the client credentials` | `LLM_CLIENT_ID` / `LLM_CLIENT_SECRET` are wrong or were rotated. See Step 6. |
+| Pre-flight stops at "Fill in .env first" | A setting is still `CHANGE-ME`. Run `.\lab.cmd setup`. |
+| `.env` still has `LLM_API_KEY=CHANGE-ME` | Harmless. Tokens replaced the fixed key; the checks ignore it. |
