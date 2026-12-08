@@ -117,10 +117,13 @@ class TokenProvider:
         def real(name: str) -> str:
             v = os.getenv(name, "").strip()
             return "" if "CHANGE-ME" in v else v      # an unfilled placeholder is not a credential
+        basic = real("LLM_BASIC_AUTH").strip('"\'').strip()
+        if basic.lower().startswith("basic "):        # someone pasted the whole header value
+            basic = basic[6:].strip()
         return cls(url=os.getenv("LLM_TOKEN_URL") or DEFAULT_TOKEN_URL,
                    client_id=real("LLM_CLIENT_ID"),
                    client_secret=real("LLM_CLIENT_SECRET"),
-                   basic_auth=real("LLM_BASIC_AUTH"),
+                   basic_auth=basic,
                    scope=os.getenv("LLM_TOKEN_SCOPE", "").strip(),
                    verify=_flag("LLM_VERIFY_TLS", "true"),
                    timeout=int(os.getenv("LLM_TIMEOUT", "30")),
