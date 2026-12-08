@@ -112,7 +112,15 @@ def _():
                 await session.initialize()
                 return len((await session.list_tools()).tools)
 
-    return f"built-in MCP server answered with {asyncio.run(probe())} tools"
+    try:
+        return f"built-in MCP server answered with {asyncio.run(probe())} tools"
+    except BaseException as e:
+        while isinstance(e, BaseExceptionGroup) and e.exceptions:
+            e = e.exceptions[0]
+        if isinstance(e, httpx.HTTPStatusError):
+            raise RuntimeError(f"ND answered HTTP {e.response.status_code} at /api/v1/mcp. "
+                               "Run: python scripts\\probe_nd.py") from None
+        raise
 
 
 @check("AI model")

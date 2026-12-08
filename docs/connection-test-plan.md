@@ -460,6 +460,8 @@ Notes:
 | Agent loops and stops after 12 steps | The model kept calling tools. Send me the output; usually a tool description needs tightening. |
 | Write tool runs with no approval prompt | `AGENT_AUTO_APPROVE=true` in `.env`. Set it back to `false`. |
 | Model worked, then `LLM HTTP 401` mid-session | The token expired and the retry also failed: the client credentials were revoked or changed. Run `.\lab.cmd token`. |
-| `token endpoint refused the client credentials` | `LLM_CLIENT_ID` / `LLM_CLIENT_SECRET` are wrong or were rotated. See Step 6. |
+| `token endpoint refused the client credentials` | The Basic credential (`LLM_BASIC_AUTH`, or `LLM_CLIENT_ID` / `LLM_CLIENT_SECRET`) is wrong or was rotated. See Step 6. |
+| `Nexus Dash. ... ND answered HTTP 400` (or another HTTP error) at `/api/v1/mcp` | Run `python scripts\probe_nd.py`. It sends the first MCP request several ways and prints ND's reply, without showing the key. 400 in every case with the same message: read the message. 401/403: wrong `ND_API_KEY` or `ND_USER`. 404: wrong `ND_URL`. |
+| `ACI (APIC) ... no leaves or spines are registered` | The simulator is new. Run the bootstrap: `.\lab.cmd` > 4 ACI fabric > 3, or `python scripts\bootstrap_aci_fabric.py`. It takes several minutes. |
 | Pre-flight stops at "Fill in .env first" | A setting is still `CHANGE-ME`. Run `.\lab.cmd setup`. |
 | `.env` still has `LLM_API_KEY=CHANGE-ME` | Harmless. Tokens replaced the fixed key; the checks ignore it. |
