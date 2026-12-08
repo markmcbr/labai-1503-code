@@ -50,10 +50,14 @@ def _():
     if not (ROOT / ".env").exists():
         raise RuntimeError("no .env — run scripts/setup.ps1")
     from dotenv import dotenv_values
-    # LLM_URL is built from other settings; LLM_API_KEY* are leftovers from before tokens
-    ignore = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER"}
-    missing = [k for k, v in dotenv_values(ROOT / ".env").items() if v and "CHANGE-ME" in v
-               and k not in ignore]
+    # LLM_URL is built from other settings; LLM_API_KEY* are leftovers from before tokens.
+    # LLM_BASIC_AUTH is optional, and when it is set the client id and secret aren't needed.
+    values = dotenv_values(ROOT / ".env")
+    ignore = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER", "LLM_BASIC_AUTH"}
+    basic = (values.get("LLM_BASIC_AUTH") or "").strip()
+    if basic and "CHANGE-ME" not in basic:
+        ignore |= {"LLM_CLIENT_ID", "LLM_CLIENT_SECRET"}
+    missing = [k for k, v in values.items() if v and "CHANGE-ME" in v and k not in ignore]
     if missing:
         raise RuntimeError("still CHANGE-ME: " + ", ".join(sorted(missing)))
     return "all values set"

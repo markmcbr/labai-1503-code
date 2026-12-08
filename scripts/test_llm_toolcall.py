@@ -39,7 +39,7 @@ TOOL = {
 }
 
 TOKEN_HINTS = {
-    "config": "Run  .\\lab.cmd setup  and fill in LLM_CLIENT_ID and LLM_CLIENT_SECRET.",
+    "config": "Run  .\\lab.cmd setup  and fill in LLM_BASIC_AUTH (or LLM_CLIENT_ID and LLM_CLIENT_SECRET).",
     "credentials": "The token endpoint refused the client id/secret. Compare them with your curl test.",
     "network": "Can't reach the token endpoint. Check the network, VPN and proxy.",
     "response": "The token endpoint answered without a token. Check LLM_TOKEN_URL.",
@@ -68,7 +68,7 @@ def main():
 
     print("Test 0 — token")
     if llm.tokens is None:
-        print("  SKIP  .env has no LLM_CLIENT_ID / LLM_CLIENT_SECRET; using a fixed key\n")
+        print("  SKIP  .env has no LLM_BASIC_AUTH or LLM_CLIENT_ID / LLM_CLIENT_SECRET; using a fixed key\n")
     else:
         try:
             llm.tokens.get()

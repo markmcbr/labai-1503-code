@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "agent"))
 from llm_auth import DEFAULT_TOKEN_URL, TokenError, TokenProvider, redact  # noqa: E402
 
 HINTS = {
-    "config": "Run  .\\lab.cmd setup  and fill in LLM_CLIENT_ID and LLM_CLIENT_SECRET.",
+    "config": "Run  .\\lab.cmd setup  and fill in LLM_BASIC_AUTH (or LLM_CLIENT_ID and LLM_CLIENT_SECRET).",
     "credentials": ("The token endpoint refused the client id/secret. Compare them with your curl test: "
                     "the Basic value is base64 of client_id:client_secret."),
     "network": ("Can't reach the token endpoint. Check the network, VPN and proxy (HTTPS_PROXY), "
