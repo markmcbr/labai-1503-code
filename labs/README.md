@@ -72,7 +72,7 @@ or start it before the session.
       (ND's anomaly tool defaults to a 2-hour window); stage a link flap if not
 - [ ] **Token:** run `.\lab.cmd token --refresh` on a pod with the real client
       id/secret. It should fetch a token (about 3600s) and survive a forced
-      refresh. The chat call sends the token as `Authorization: Bearer` and
+      refresh. The chat call sends the token in the `api-key` header (`LLM_TOKEN_HEADER`) and
       the app key in the `user` field; confirm `scripts/test_llm_toolcall.py`
       passes, and set `LLM_TOKEN_SCOPE` if the gateway needs a scope
 - [ ] **Lab 05 seed script:** `scripts/seed_aci_endpoints.py` is written and

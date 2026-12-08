@@ -41,11 +41,15 @@ class LLM:
         self.model = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
         # Main credential. When .env has client credentials (LLM_CLIENT_ID and
         # LLM_CLIENT_SECRET) we trade them for a short-lived token (llm_auth.py)
-        # and send "Authorization: Bearer <token>". Otherwise a fixed key is
-        # used, the way other gateways work. LLM_API_KEY_HEADER picks how:
+        # and send it in the LLM_TOKEN_HEADER header. The chat-ai gateway reads
+        # it from "api-key: <token>" (the default); set LLM_TOKEN_HEADER=Authorization
+        # for gateways that want "Authorization: Bearer <token>".
+        # Otherwise a fixed key is used, the way other gateways work.
+        # LLM_API_KEY_HEADER picks how:
         #   Authorization (default) -> "Authorization: Bearer <key>"
         #   anything else, e.g. api-key -> "api-key: <key>"
         self.tokens = TokenProvider.from_env() if TokenProvider.env_configured() else None
+        self.token_header = os.getenv("LLM_TOKEN_HEADER", "").strip() or "api-key"
         self.api_key = os.getenv("LLM_API_KEY") or os.getenv("LLM_BEARER_TOKEN", "")
         self.api_key_header = os.getenv("LLM_API_KEY_HEADER", "Authorization")
         register_secret(self.api_key)
@@ -70,7 +74,11 @@ class LLM:
         h = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.tokens:
             # Fetches a token the first time, and again shortly before it expires.
-            h["Authorization"] = f"Bearer {self.tokens.get(force=force_token)}"
+            token = self.tokens.get(force=force_token)
+            if self.token_header.lower() == "authorization":
+                h["Authorization"] = f"Bearer {token}"
+            else:
+                h[self.token_header] = token
         elif self.api_key:
             if self.api_key_header.lower() == "authorization":
                 h["Authorization"] = f"Bearer {self.api_key}"

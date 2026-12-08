@@ -32,6 +32,7 @@ class Fake(BaseHTTPRequestHandler):
     reject_chat_once = False
     seen_chat_bodies: list = []
     seen_chat_auth: list = []
+    seen_chat_headers: list = []
 
     def log_message(self, *a):
         pass
@@ -60,12 +61,16 @@ class Fake(BaseHTTPRequestHandler):
             return self._send(200, {"token_type": "Bearer", "expires_in": Fake.expires_in,
                                     "access_token": f"token-{Fake.issued}-xyz", "scope": "customscope"})
         if self.path == "/chat/completions":
-            Fake.seen_chat_auth.append(self.headers.get("Authorization"))
+            # The chat-ai gateway reads the token from "api-key"; Authorization: Bearer also works here
+            presented = self.headers.get("api-key") or self.headers.get("Authorization")
+            Fake.seen_chat_auth.append(presented)
+            Fake.seen_chat_headers.append({"api-key": self.headers.get("api-key"),
+                                           "authorization": self.headers.get("Authorization")})
             Fake.seen_chat_bodies.append(json.loads(raw))
             if Fake.reject_chat_once:
                 Fake.reject_chat_once = False
                 return self._send(401, {"error": "token expired"})
-            if self.headers.get("Authorization") != f"Bearer token-{Fake.issued}-xyz":
+            if (presented or "").replace("Bearer ", "") != f"token-{Fake.issued}-xyz":
                 return self._send(401, {"error": "stale token"})
             return self._send(200, {"choices": [{"message": {"role": "assistant", "content": "READY"}}]})
         self._send(404, {})
@@ -84,7 +89,7 @@ class AuthTests(unittest.TestCase):
 
     def setUp(self):
         Fake.issued, Fake.expires_in, Fake.reject_chat_once = 0, 3600, False
-        Fake.seen_chat_bodies, Fake.seen_chat_auth = [], []
+        Fake.seen_chat_bodies, Fake.seen_chat_auth, Fake.seen_chat_headers = [], [], []
         for k in [k for k in os.environ if k.startswith("LLM_")]:
             del os.environ[k]
         os.environ.update({
@@ -146,12 +151,19 @@ class AuthTests(unittest.TestCase):
         from llm_auth import TokenProvider
         self.assertEqual(TokenProvider(url=f"{self.base}/token", basic_auth=GOOD_BASIC).get(), "token-1-xyz")
 
-    def test_chat_sends_bearer_and_app_key(self):
+    def test_chat_sends_token_in_api_key_header_and_app_key(self):
         from llm import LLM
         reply = LLM().chat([{"role": "user", "content": "hi"}], [])
         self.assertEqual(reply["content"], "READY")
-        self.assertEqual(Fake.seen_chat_auth, ["Bearer token-1-xyz"])
+        # the chat-ai gateway wants the raw token in "api-key", not "Authorization: Bearer"
+        self.assertEqual(Fake.seen_chat_headers, [{"api-key": "token-1-xyz", "authorization": None}])
         self.assertEqual(json.loads(Fake.seen_chat_bodies[0]["user"]), {"appkey": APP_KEY})
+
+    def test_token_header_can_be_authorization_bearer(self):
+        from llm import LLM
+        os.environ["LLM_TOKEN_HEADER"] = "Authorization"
+        LLM().chat([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(Fake.seen_chat_headers, [{"api-key": None, "authorization": "Bearer token-1-xyz"}])
 
     def test_chat_retries_once_after_401(self):
         from llm import LLM
