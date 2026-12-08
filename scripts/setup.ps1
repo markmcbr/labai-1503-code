@@ -1,4 +1,4 @@
-# setup.ps1 — one-time setup on the Windows jump host. Run from the repo root:
+# setup.ps1 - one-time setup on the Windows jump host. Run from the repo root:
 #   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 $ErrorActionPreference = "Stop"
@@ -20,7 +20,7 @@ if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
     Write-Host "Created .env from .env.example. Fill it in with:  .\lab.cmd setup" -ForegroundColor Yellow
 } else {
-    Write-Host ".env already exists — leaving it alone."
+    Write-Host ".env already exists - leaving it alone."
 }
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
