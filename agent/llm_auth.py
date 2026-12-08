@@ -114,10 +114,13 @@ class TokenProvider:
 
     @classmethod
     def from_env(cls) -> "TokenProvider":
+        def real(name: str) -> str:
+            v = os.getenv(name, "").strip()
+            return "" if "CHANGE-ME" in v else v      # an unfilled placeholder is not a credential
         return cls(url=os.getenv("LLM_TOKEN_URL") or DEFAULT_TOKEN_URL,
-                   client_id=os.getenv("LLM_CLIENT_ID", "").strip(),
-                   client_secret=os.getenv("LLM_CLIENT_SECRET", "").strip(),
-                   basic_auth=os.getenv("LLM_BASIC_AUTH", "").strip(),
+                   client_id=real("LLM_CLIENT_ID"),
+                   client_secret=real("LLM_CLIENT_SECRET"),
+                   basic_auth=real("LLM_BASIC_AUTH"),
                    scope=os.getenv("LLM_TOKEN_SCOPE", "").strip(),
                    verify=_flag("LLM_VERIFY_TLS", "true"),
                    timeout=int(os.getenv("LLM_TIMEOUT", "30")),
@@ -138,7 +141,8 @@ class TokenProvider:
 
     def _fetch(self) -> None:
         if not self._basic:
-            raise TokenError("config", "no client credentials: set LLM_CLIENT_ID and LLM_CLIENT_SECRET in .env")
+            raise TokenError("config", "no client credentials: set LLM_BASIC_AUTH, or LLM_CLIENT_ID and "
+                                       "LLM_CLIENT_SECRET, in .env")
         form = {"grant_type": "client_credentials"}
         if self.scope:
             form["scope"] = self.scope

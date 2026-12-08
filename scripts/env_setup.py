@@ -33,7 +33,8 @@ FIELDS = [
     ("AI model", [
         ("LLM_BASE_URL", "AI gateway address", "https://chat-ai.cisco.com — the part before /openai/...", "url"),
         ("LLM_TOKEN_URL", "Token endpoint", "where the client id and secret are traded for a token", "url"),
-        ("LLM_CLIENT_ID", "Token client id", "the part before the colon in your Basic credential", "text"),
+        ("LLM_BASIC_AUTH", "Basic credential (one value)", "the whole Basic value from your curl test (base64 of client_id:client_secret). Press Enter to type the client id and secret separately instead", "secret"),
+        ("LLM_CLIENT_ID", "Token client id", "the part before the colon in your Basic credential (skipped when the Basic credential is set)", "text"),
         ("LLM_CLIENT_SECRET", "Token client secret", "the part after the colon in your Basic credential", "secret"),
         ("LLM_APP_KEY", "AI gateway app key", "the appkey value sent inside each request", "secret"),
         ("LLM_DEPLOYMENT", "Model deployment name", "the model name, as it appears in the gateway URL", "text"),
@@ -60,10 +61,12 @@ FIELDS = [
         ("REPORT_BROWSER", "Browser for PDF reports", "blank = find Edge automatically", "path"),
     ]),
 ]
-OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN"}
+OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN", "LLM_BASIC_AUTH"}
 # Settings that are built from others, or that older .env files still carry but
 # the lab no longer needs. A leftover CHANGE-ME in these is not a problem.
-IGNORED_WHEN_UNSET = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER"}
+# LLM_BASIC_AUTH is optional: when it's set, the client id and secret aren't needed.
+IGNORED_WHEN_UNSET = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER", "LLM_BASIC_AUTH"}
+CLIENT_KEYS = {"LLM_CLIENT_ID", "LLM_CLIENT_SECRET"}
 LINE = re.compile(r"^(?P<key>[A-Z][A-Z0-9_]*)=(?P<rest>.*)$")
 
 
@@ -266,6 +269,8 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
     changed, section = list(added), None
     try:
         for sec, (key, label, help_text, kind) in todo:
+            if key in CLIENT_KEYS and basic_credential_set(values):
+                continue                      # the one Basic value covers both
             if sec != section:
                 section = sec
                 print(f"\n=== {sec} ===")
@@ -283,7 +288,8 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
         print(f"\nSaved .env ({len(changed)} change(s)).")
     elif todo:
         print("\nNothing changed.")
-    left = [f[0] for _, fs in FIELDS for f in fs if is_unset(values.get(f[0])) and f[0] not in OPTIONAL]
+    left = [f[0] for _, fs in FIELDS for f in fs if is_unset(values.get(f[0])) and f[0] not in OPTIONAL
+            and not (f[0] in CLIENT_KEYS and basic_credential_set(values))]
     if left:
         print(f"Still to fill in: {', '.join(left)}")
     return changed
@@ -311,12 +317,19 @@ def _check_key_file(lines, values, ask, ask_secret) -> bool:
     return False
 
 
+def basic_credential_set(values: dict[str, str]) -> bool:
+    """True when LLM_BASIC_AUTH holds a real value, so the client id and secret aren't needed."""
+    return not is_unset(values.get("LLM_BASIC_AUTH")) and bool((values.get("LLM_BASIC_AUTH") or "").strip())
+
+
 def unset_keys() -> list[str]:
     """Settings still holding CHANGE-ME (used by the menu at start-up)."""
     if not ENV.exists():
         return ["(no .env)"]
-    return [k for k, v in read_values(ENV.read_text(encoding="utf-8").splitlines()).items() if "CHANGE-ME" in v
-            and k not in IGNORED_WHEN_UNSET]
+    values = read_values(ENV.read_text(encoding="utf-8").splitlines())
+    return [k for k, v in values.items() if "CHANGE-ME" in v
+            and k not in IGNORED_WHEN_UNSET
+            and not (k in CLIENT_KEYS and basic_credential_set(values))]
 
 
 if __name__ == "__main__":
