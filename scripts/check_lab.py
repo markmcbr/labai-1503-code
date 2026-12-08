@@ -134,5 +134,9 @@ def _():
 
 
 ok = all(results)
-print(f"\n{'All checks passed — you are ready for Lab 01.' if ok else 'Fix the FAIL lines, then re-run.'}")
+if ONLY:
+    # A partial run cannot say the lab is ready; only the full check can
+    print(f"\n{'Those checks passed.' if ok else 'Fix the FAIL lines, then re-run.'}")
+else:
+    print(f"\n{'All checks passed — you are ready for Lab 01.' if ok else 'Fix the FAIL lines, then re-run.'}")
 sys.exit(0 if ok else 1)
