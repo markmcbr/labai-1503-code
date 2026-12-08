@@ -215,6 +215,10 @@ def ask_value(key, label, help_text, kind, current, ask=input, ask_secret=getpas
             if again != raw:
                 print("  They don't match. Try again.")
                 continue
+            # Hidden input can't be checked by eye, so say how much arrived (never the value)
+            print(f"  -> {len(raw)} characters received" +
+                  ("  (that is very short; if you pasted it, try again or edit .env with: code .env)"
+                   if len(raw) < 8 else ""))
         return raw
 
 
