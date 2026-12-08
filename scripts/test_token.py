@@ -67,6 +67,7 @@ def main() -> None:
         print(f"  PASS  a new token was fetched ({p.fetches} fetches so far)")
 
         print("\nTwo model calls, each needing a fresh token")
+        llm = None
         try:
             from llm import LLM
             llm = LLM()
@@ -80,6 +81,8 @@ def main() -> None:
                           f"(fetches: {llm.tokens.fetches})")
         except Exception as e:
             print(f"  FAIL  {redact(e)}")
+            if llm is not None and "appkey" in str(e).lower():
+                print(f"        {llm.app_key_summary()}")
             sys.exit(1)
 
     print("\nThe token step works.")

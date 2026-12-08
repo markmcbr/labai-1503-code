@@ -56,7 +56,10 @@ class LLM:
         # Optional app key: as a header, or as a body field. With
         # LLM_APP_KEY_JSON_KEY set, the field holds a JSON string, e.g.
         #   "user": "{\"appkey\": \"<key>\"}"
-        self.app_key = os.getenv("LLM_APP_KEY", "")
+        raw_app_key = os.getenv("LLM_APP_KEY", "").strip()      # a pasted trailing space would make it invalid
+        self.app_key_state = ("not set" if not raw_app_key else
+                              "placeholder" if "CHANGE-ME" in raw_app_key else "set")
+        self.app_key = raw_app_key if self.app_key_state == "set" else ""
         register_secret(self.app_key)
         self.key_header = os.getenv("LLM_APP_KEY_HEADER", "")
         self.key_field = os.getenv("LLM_APP_KEY_FIELD", "")
@@ -87,6 +90,19 @@ class LLM:
         if self.app_key and self.key_header:
             h[self.key_header] = self.app_key
         return h
+
+    def app_key_summary(self) -> str:
+        """A safe line about the app key (never the key itself), for troubleshooting."""
+        if self.app_key_state == "not set":
+            return "LLM_APP_KEY is empty in .env."
+        if self.app_key_state == "placeholder":
+            return "LLM_APP_KEY is still CHANGE-ME in .env. Run  .\\lab.cmd setup --all  and enter it."
+        if not self.key_field:
+            return "LLM_APP_KEY is set, but LLM_APP_KEY_FIELD is empty, so it is not being sent. Set it to user."
+        odd = " It contains quotes or spaces, which it should not." if any(c in self.app_key for c in " \"'") else ""
+        shape = (f'as JSON {{"{self.key_json_key}": ...}}' if self.key_json_key else "as plain text")
+        return (f"LLM_APP_KEY is set ({len(self.app_key)} characters) and is sent in the "
+                f"'{self.key_field}' field {shape}.{odd}")
 
     def auth_summary(self) -> str:
         """A safe line about how the model is authenticated (never a secret)."""

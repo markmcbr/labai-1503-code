@@ -159,6 +159,27 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(Fake.seen_chat_headers, [{"api-key": "token-1-xyz", "authorization": None}])
         self.assertEqual(json.loads(Fake.seen_chat_bodies[0]["user"]), {"appkey": APP_KEY})
 
+    def test_app_key_is_trimmed_and_placeholder_is_not_sent(self):
+        from llm import LLM
+        os.environ["LLM_APP_KEY"] = f"  {APP_KEY}\r\n"          # a paste with stray whitespace
+        LLM().chat([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(json.loads(Fake.seen_chat_bodies[-1]["user"]), {"appkey": APP_KEY})
+
+        os.environ["LLM_APP_KEY"] = "CHANGE-ME"
+        llm = LLM()
+        llm.chat([{"role": "user", "content": "hi"}], [])
+        self.assertNotIn("user", Fake.seen_chat_bodies[-1])     # a placeholder is not an app key
+        self.assertIn("CHANGE-ME", llm.app_key_summary())
+
+    def test_app_key_summary_never_shows_the_key(self):
+        from llm import LLM
+        s = LLM().app_key_summary()
+        self.assertNotIn(APP_KEY, s)
+        self.assertIn(f"({len(APP_KEY)} characters)", s)
+        self.assertIn("'user' field", s)
+        del os.environ["LLM_APP_KEY_FIELD"]
+        self.assertIn("not being sent", LLM().app_key_summary())
+
     def test_token_header_can_be_authorization_bearer(self):
         from llm import LLM
         os.environ["LLM_TOKEN_HEADER"] = "Authorization"

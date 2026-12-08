@@ -50,6 +50,8 @@ def chat_hint(message: str) -> str:
     if "HTTP 401" in message or "HTTP 403" in message:
         return ("The token was accepted by the token endpoint, but the gateway refused the call. "
                 "Check LLM_APP_KEY, and LLM_TOKEN_SCOPE if the gateway needs a scope.")
+    if "appkey" in message.lower():
+        return ("The gateway wants a valid app key in the 'user' field. " + LLM().app_key_summary())
     if "HTTP 404" in message:
         return "The chat URL wasn't found. Check LLM_BASE_URL and LLM_DEPLOYMENT."
     if "HTTP 400" in message and "model" in message.lower():
