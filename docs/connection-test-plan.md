@@ -278,7 +278,7 @@ call or tool calling:
 | Token FAIL, `no access_token` | Check `LLM_TOKEN_URL`, and set `LLM_TOKEN_SCOPE` if the endpoint needs a scope. |
 | Test 1 FAIL, HTTP 401 with `Failed to Resolve Variable ... JWT-validateToken ... oauthtoken` | The gateway didn't find the token. It reads it from the `api-key` header, which is the default. Check `.env` has no `LLM_TOKEN_HEADER=Authorization` left over (remove it, or set it to `api-key`). |
 | Test 1 FAIL, other HTTP 401 / 403 (token was fine) | The gateway refused the call: check `LLM_APP_KEY`, and `LLM_TOKEN_SCOPE`. The agent already retries once with a new token, so this isn't an expired token. |
-| Test 1 FAIL, HTTP 400 mentioning `model` | Leave `LLM_SEND_MODEL=false`; the deployment name in the URL picks the model. |
+| Test 1 FAIL, HTTP 400 mentioning `model` | Remove `LLM_SEND_MODEL=true` from `.env`; the deployment name in the URL picks the model. |
 | Test 1 FAIL, HTTP 404 or asks for `api-version` | Check `LLM_BASE_URL` and `LLM_DEPLOYMENT`, or set `LLM_API_VERSION` to the version the gateway wants. |
 | Test 2 FAIL, HTTP 400 on `tools` | The gateway won't pass tools to this deployment. **Send me the output**; this is the one blocker for the lab. |
 | Test 2 FAIL, `no tool call` | The model answered in text instead. Send me the output. |

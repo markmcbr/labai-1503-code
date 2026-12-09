@@ -177,8 +177,22 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn(APP_KEY, s)
         self.assertIn(f"({len(APP_KEY)} characters)", s)
         self.assertIn("'user' field", s)
-        del os.environ["LLM_APP_KEY_FIELD"]
+        os.environ["LLM_APP_KEY_FIELD"] = ""
         self.assertIn("not being sent", LLM().app_key_summary())
+
+    def test_built_in_defaults_when_env_is_minimal(self):
+        # A slim .env has only the base URL, deployment and credentials
+        from llm import LLM
+        for k in ("LLM_URL", "LLM_FORMAT", "LLM_SEND_MODEL", "LLM_APP_KEY_FIELD", "LLM_APP_KEY_JSON_KEY"):
+            os.environ.pop(k, None)
+        os.environ.update({"LLM_BASE_URL": "https://gw.example/", "LLM_DEPLOYMENT": "some-model"})
+        llm = LLM()
+        self.assertEqual(llm.url, "https://gw.example/openai/deployments/some-model/chat/completions")
+        self.assertEqual(llm.model, "some-model")
+        self.assertEqual((llm.key_field, llm.key_json_key, llm.send_model), ("user", "appkey", False))
+        os.environ["LLM_URL"] = "https://other.example/v1"        # an explicit URL still wins
+        self.assertEqual(LLM().url, "https://other.example/v1")
+        self.assertTrue(LLM().send_model)                          # no /deployments/ in it
 
     def test_token_header_can_be_authorization_bearer(self):
         from llm import LLM

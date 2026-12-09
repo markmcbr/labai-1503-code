@@ -61,12 +61,31 @@ FIELDS = [
         ("REPORT_BROWSER", "Browser for PDF reports", "blank = find Edge automatically", "path"),
     ]),
 ]
-OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN", "LLM_BASIC_AUTH"}
+OPTIONAL = {"ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER", "ACI_WRITE_MODE", "ACI_DRY_RUN", "LLM_BASIC_AUTH",
+            "INTERSIGHT_BASE_URL"}
 # Settings that are built from others, or that older .env files still carry but
 # the lab no longer needs. A leftover CHANGE-ME in these is not a problem.
 # LLM_BASIC_AUTH is optional: when it's set, the client id and secret aren't needed.
 IGNORED_WHEN_UNSET = {"LLM_URL", "LLM_API_KEY", "LLM_API_KEY_HEADER", "LLM_BASIC_AUTH"}
 CLIENT_KEYS = {"LLM_CLIENT_ID", "LLM_CLIENT_SECRET"}
+
+# Settings the code now defaults itself. An older .env may still carry them with
+# exactly these values; tidy() drops those lines so only real choices remain.
+# A line with any other value is somebody's choice and stays.
+BUILT_IN_DEFAULTS = {
+    "LLM_URL": "${LLM_BASE_URL}/openai/deployments/${LLM_DEPLOYMENT}/chat/completions",
+    "LLM_MODEL": "${LLM_DEPLOYMENT}", "LLM_FORMAT": "openai", "LLM_SEND_MODEL": "false",
+    "LLM_STOP": "<|im_end|>", "LLM_API_VERSION": "", "LLM_VERIFY_TLS": "true",
+    "LLM_APP_KEY_FIELD": "user", "LLM_APP_KEY_JSON_KEY": "appkey",
+    "APIC_VERIFY_TLS": "false", "ND_VERIFY_TLS": "false",
+    "INTERSIGHT_BASE_URL": "https://intersight.com",
+    "ACI_WRITE_MODE": "on", "ACI_DRY_RUN": "false", "ACI_PROTECTED_TENANTS": "common,infra,mgmt",
+    "ACI_WRITE_TENANT_PREFIX": "", "REPORT_BROWSER": "", "REPORT_AUTO_OPEN": "false",
+    "AGENT_MAX_STEPS": "12", "AGENT_AUTO_APPROVE": "false", "AGENT_SHOW_RESULTS": "true",
+}
+# Settings with a default aren't asked for when they're absent from .env
+# (the wizard's --all walk-through still offers them)
+SKIP_WHEN_ABSENT = {"INTERSIGHT_BASE_URL", "ACI_WRITE_MODE", "ACI_DRY_RUN", "ACI_WRITE_TENANT_PREFIX", "REPORT_BROWSER"}
 LINE = re.compile(r"^(?P<key>[A-Z][A-Z0-9_]*)=(?P<rest>.*)$")
 
 
@@ -133,6 +152,36 @@ def set_value(lines: list[str], key: str, value: str) -> None:
                 lines[i] = f"{key}={new}\n"
             return
     lines.append(f"{key}={new}\n")
+
+
+def tidy(lines: list[str]) -> list[str]:
+    """Drop lines that only repeat a built-in default. Edits `lines` in place and
+    returns the names removed."""
+    removed, kept = [], []
+    for line in lines:
+        m = LINE.match(line)
+        if m and m["key"] in BUILT_IN_DEFAULTS and \
+                _unquote(_split(m["rest"])[0]) == BUILT_IN_DEFAULTS[m["key"]]:
+            removed.append(m["key"])
+            continue
+        kept.append(line)
+    if removed:
+        # a "# ---- Section ----" header with nothing left under it goes too
+        tidy_lines = []
+        for i, line in enumerate(kept):
+            if line.startswith("# ----"):
+                rest = next((l for l in kept[i + 1:] if l.strip()), None)
+                if rest is None or rest.startswith("# ----"):
+                    continue
+            tidy_lines.append(line)
+        while tidy_lines and not tidy_lines[-1].strip():
+            tidy_lines.pop()
+        kept = [l for j, l in enumerate(tidy_lines)
+                if l.strip() or j == 0 or tidy_lines[j - 1].strip()]   # no double blank lines
+        if kept and not kept[-1].endswith("\n"):
+            kept[-1] += "\n"
+    lines[:] = kept
+    return removed
 
 
 def add_missing(lines: list[str]) -> list[str]:
@@ -262,10 +311,14 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
     added = add_missing(lines)
     if added:
         print(f"Added {len(added)} new setting(s) from .env.example: {', '.join(added)}")
+    removed = tidy(lines)
+    if removed:
+        print(f"Removed {len(removed)} setting(s) that only repeat a built-in default: {', '.join(removed)}")
     values = read_values(lines)
 
     every = [(sec, f) for sec, fields in FIELDS for f in fields]
-    todo = every if all_fields else [(sec, f) for sec, f in every if is_unset(values.get(f[0]))]
+    todo = every if all_fields else [(sec, f) for sec, f in every if is_unset(values.get(f[0]))
+                                     and not (f[0] in SKIP_WHEN_ABSENT and f[0] not in values)]
     if todo:
         print(f"\n{len(todo)} setting(s) to fill in. Ctrl+C stops and keeps what you've entered.")
     else:
@@ -287,9 +340,9 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
             changed.append("INTERSIGHT_SECRET_KEY_FILE")
     except KeyboardInterrupt:
         print("\nStopped.")
-    if changed:
+    if changed or removed:
         ENV.write_text("".join(lines), encoding="utf-8")
-        print(f"\nSaved .env ({len(changed)} change(s)).")
+        print(f"\nSaved .env ({len(changed) + len(removed)} change(s)).")
     elif todo:
         print("\nNothing changed.")
     left = [f[0] for _, fs in FIELDS for f in fs if is_unset(values.get(f[0])) and f[0] not in OPTIONAL

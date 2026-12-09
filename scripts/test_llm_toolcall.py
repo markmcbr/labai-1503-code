@@ -55,7 +55,7 @@ def chat_hint(message: str) -> str:
     if "HTTP 404" in message:
         return "The chat URL wasn't found. Check LLM_BASE_URL and LLM_DEPLOYMENT."
     if "HTTP 400" in message and "model" in message.lower():
-        return "Leave LLM_SEND_MODEL=false; the deployment name in the URL picks the model."
+        return "Remove LLM_SEND_MODEL=true from .env; the deployment name in the URL picks the model."
     if "request failed" in message:
         return "Can't reach the gateway. Check the network, VPN and proxy."
     return "The endpoint, token or app key isn't right yet. Compare .env with your curl test."

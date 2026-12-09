@@ -36,9 +36,18 @@ def _sanitize_schema(schema):
 
 class LLM:
     def __init__(self):
-        self.url = os.environ["LLM_URL"].rstrip("/")
+        # The address is built from LLM_BASE_URL and LLM_DEPLOYMENT. LLM_URL
+        # overrides it for a gateway with a different layout.
+        deployment = os.getenv("LLM_DEPLOYMENT", "").strip() or "gemini-3.1-flash-lite"
+        url = os.getenv("LLM_URL", "").strip()
+        if not url:
+            base = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
+            if not base:
+                raise KeyError("LLM_BASE_URL")
+            url = f"{base}/openai/deployments/{deployment}/chat/completions"
+        self.url = url.rstrip("/")
         self.fmt = os.getenv("LLM_FORMAT", "openai").lower()
-        self.model = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
+        self.model = os.getenv("LLM_MODEL", "").strip() or deployment
         # Main credential. When .env has client credentials (LLM_CLIENT_ID and
         # LLM_CLIENT_SECRET) we trade them for a short-lived token (llm_auth.py)
         # and send it in the LLM_TOKEN_HEADER header. The chat-ai gateway reads
@@ -62,11 +71,12 @@ class LLM:
         self.app_key = raw_app_key if self.app_key_state == "set" else ""
         register_secret(self.app_key)
         self.key_header = os.getenv("LLM_APP_KEY_HEADER", "")
-        self.key_field = os.getenv("LLM_APP_KEY_FIELD", "")
-        self.key_json_key = os.getenv("LLM_APP_KEY_JSON_KEY", "")
+        # Defaults match the chat-ai gateway: "user": "{\"appkey\": \"<key>\"}"
+        self.key_field = os.getenv("LLM_APP_KEY_FIELD", "user")
+        self.key_json_key = os.getenv("LLM_APP_KEY_JSON_KEY", "appkey")
         # Azure-style deployment URLs carry the model in the path, so the
-        # body usually shouldn't send "model" as well
-        self.send_model = os.getenv("LLM_SEND_MODEL", "true").lower() == "true"
+        # body shouldn't send "model" as well (default: off for those URLs)
+        self.send_model = os.getenv("LLM_SEND_MODEL", "false" if "/deployments/" in self.url else "true").lower() == "true"
         self.api_version = os.getenv("LLM_API_VERSION", "")
         self.stop = [x for x in os.getenv("LLM_STOP", "").split(",") if x]
         self.verify = os.getenv("LLM_VERIFY_TLS", "true").lower() == "true"
