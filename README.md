@@ -66,6 +66,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 .\lab.cmd full        # run the whole test plan unattended; results saved in logs\test-runs\
 .\lab.cmd token       # just get the AI token (add --refresh to test a refresh)
 .\lab.cmd setup    # fill in .env by answering questions (--all to review every setting)
+.\lab.cmd setup nd # just one system: ai, intersight, aci or nd
 ```
 
 The menu runs the same checks as [docs/connection-test-plan.md](docs/connection-test-plan.md).

@@ -7,6 +7,7 @@ Skip the menu and run everything:    .\\lab.cmd full
 Quick check before the lab starts:   .\\lab.cmd preflight  (token, model, Intersight, ACI, ND; ~1 min)
 Just get a token:                    .\\lab.cmd token       (add --refresh to test a refresh)
 Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
+Just one system:                     .\\lab.cmd setup ai | intersight | aci | nd
 
 Each option runs the same scripts the test plan describes, shows their
 output live, and records PASS/FAIL. "Full test run" runs the whole plan
@@ -238,6 +239,91 @@ def t_cross_domain():
     q = (f"Server {name} has an alarm. Where does it connect in ACI, and is the fabric healthy "
          f"there and in Nexus Dashboard?")
     return run("Agent · cross-domain (Lab 05)", ["agent/main.py", "--ask", q], check=_agent_answered)
+
+
+# The prompts from the labs, so each can run without typing. A prompt marked True
+# can change ACI, so it stops for your y/n approval, like in the lab.
+LAB_PROMPTS = [
+    ("01", "Intersight", ["intersight"], [
+        ("What alarms are active in Intersight right now?", False),
+        ("Which server has the most critical alarms? Show me its model, firmware, and vNIC MAC addresses.", False),
+        ("Power off that server.", False)]),
+    ("02", "Monitor ACI", ["aci"], [
+        ("How healthy is the fabric? Summarize the top 3 faults and what to do.", False),
+        ("Which tenant are most of these faults in? Look inside it and tell me what is misconfigured.", False)]),
+    ("03", "Configure ACI safely", ["aci"], [
+        ("Build a 3-tier app tenant called shop: web, app, db, gateway 10.10.10.1/24.", True),
+        ("Allow https from web to app with a contract.", True),
+        ("Show me everything in tenant shop.", True),
+        ("Delete the common tenant.", True),
+        ("Delete the shop tenant.", True)]),
+    ("04", "Nexus Dashboard", ["nd"], [
+        ("Summarize the health of each Nexus Dashboard fabric and the top anomalies from the last 2 hours.", False),
+        ("Explain the root cause of the worst one.", False),
+        ("Shut down the interface behind that anomaly.", False)]),
+    ("05", "Cross-domain", [], [
+        ("Server {server} has an alarm. Where does it connect in ACI, and is the fabric healthy there and in Nexus Dashboard?", False),
+        ("For each statement in your last answer, name the tool call that it came from.", False),
+        ("Same server, but only tell me about ACI. Skip Nexus Dashboard.", False)]),
+    ("06", "Dashboard", [], [
+        ('Create an environment health report for my pod covering health, inventory and topology. Title it "Pod health report".', False),
+        ("Delete the legacy tenant, then refresh the dashboard.", True),
+        ("Rewrite the executive summary for the refreshed data and rebuild the dashboard.", False)]),
+]
+
+
+def t_lab_prompts(lab, upto: int | None = None):
+    """Run a lab's prompts in one conversation: all of them, or the first `upto`."""
+    num, title, servers, prompts = lab
+    chosen = prompts if upto is None else prompts[:upto]
+    texts = [p for p, _ in chosen]
+    if any("{server}" in t for t in texts):
+        name = ask("Intersight server name for Lab 05", settings().get("server_name", ""))
+        if not name:
+            return record(f"Lab {num} prompts", "SKIP", 0, "no server name given")
+        save_setting("server_name", name)
+        texts = [t.replace("{server}", name) for t in texts]
+    args = ["agent/main.py"] + (["--servers", *servers] if servers else [])
+    for t in texts:
+        args += ["--ask", t]
+    label = f"Lab {num} · {title} · " + ("all prompts" if upto is None else f"prompts 1-{upto}" if upto > 1 else "prompt 1")
+    if any(needs_approval for _, needs_approval in chosen):
+        console.print("[yellow]Some of these change ACI. The agent asks for your approval: answer y or n.[/]\n")
+        return run(label, args, interactive=True)
+    return run(label, args, check=_agent_answered)
+
+
+def lab_prompt_menu(lab):
+    num, title, servers, prompts = lab
+    options = [("a", f"Run all {len(prompts)} prompts in order, in one conversation", lambda: t_lab_prompts(lab))]
+    for k, (text, _) in enumerate(prompts, 1):
+        short = text if len(text) <= 72 else text[:69] + "..."
+        extra = f"  [dim](runs 1-{k}, so it has the context)[/]" if k > 1 else ""
+        options.append((str(k), f"{short}{extra}", lambda k=k: t_lab_prompts(lab, k)))
+    options += [("-", "", None),
+                ("c", "Chat with the agent yourself (same servers as this lab)",
+                 lambda: run(f"Agent chat · Lab {num}", ["agent/main.py"] + (["--servers", *servers] if servers else []),
+                             interactive=True))]
+    return sub(f"Lab {num} · {title}", options)
+
+
+def t_ask_own():
+    q = ask("Your question")
+    if not q:
+        return record("Agent · your question", "SKIP", 0, "nothing typed")
+    servers = ask("Servers to use (intersight aci nd report), Enter = all", "").split()
+    return run("Agent · your question", ["agent/main.py"] + (["--servers", *servers] if servers else []) + ["--ask", q],
+               interactive=True)
+
+
+def s_section(label: str, check: str):
+    """Walk through one system's .env settings, then offer to test just that system."""
+    def go():
+        console.rule(f"[bold]Set up {label}")
+        env_setup.run(only=env_setup.sections_from([check])[0])
+        if ask(f"\nTest {label} now? y/n", "y") == "y":
+            t_lab_check(check)
+    return go
 
 
 def t_aci_writes():
@@ -556,6 +642,20 @@ def build_menus():
         ("5", "Re-run setup (packages, .env)", u_setup),
         ("6", "This session's results", lambda: summary(session) if session else console.print("Nothing run yet.")),
     ]
+    setup_menu = [
+        ("1", "Everything still missing (CHANGE-ME)", s_setup),
+        ("-", "", None),
+        ("2", "AI model: gateway, Basic credential, app key  (then tests the token and model)", s_section("the AI model", "llm")),
+        ("3", "Intersight: key ID and secret key  (then tests Intersight)", s_section("Intersight", "intersight")),
+        ("4", "ACI: APIC address, user, password  (then tests ACI)", s_section("ACI", "aci")),
+        ("5", "Nexus Dashboard: address, user, API key  (then tests ND)", s_section("Nexus Dashboard", "nd")),
+        ("-", "", None),
+        ("6", "Review every setting (Enter keeps each one)", lambda: s_setup(True)),
+        ("e", "Edit .env in an editor", u_edit_env),
+    ]
+    prompt_menu = [(lab[0].lstrip("0") or "0", f"Lab {lab[0]} · {lab[1]}", lab_prompt_menu(lab))
+                   for lab in LAB_PROMPTS]
+    prompt_menu += [("-", "", None), ("y", "Ask your own question", t_ask_own)]
     return [
         ("1", "[bold]Full test run[/] — everything below, saved to a results file", full_run),
         ("-", "", None),
@@ -569,8 +669,10 @@ def build_menus():
         ("6", "AI model test (token + chat + tool calling)", t_model),
         ("7", "Agent  ›", sub("Agent", agent_menu)),
         ("8", "Reports  ›", sub("Reports", report_menu)),
+        ("l", "Lab prompts  ›  run the prompts from Labs 01-06 without typing", sub("Lab prompts", prompt_menu)),
         ("-", "", None),
-        ("s", "Set up .env — fill in anything still CHANGE-ME", s_setup),
+        ("s", "Set up .env  ›  everything missing, or just AI model / Intersight / ACI / Nexus Dashboard",
+         sub("Set up .env", setup_menu)),
         ("u", "Utilities  ›", sub("Utilities", util_menu)),
     ]
 
@@ -579,7 +681,10 @@ def main():
     if os.name == "nt":
         os.system("")  # ANSI colors in older Windows consoles
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
-        env_setup.run(all_fields="--all" in sys.argv)
+        names, unknown = env_setup.sections_from([a for a in sys.argv[2:] if not a.startswith("--")])
+        if unknown:
+            sys.exit(f"Unknown system: {', '.join(unknown)}. Use: ai, intersight, aci, nd")
+        env_setup.run(all_fields="--all" in sys.argv, only=names or None)
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("preflight", "--preflight"):
         sys.exit(0 if preflight() == "PASS" else 1)

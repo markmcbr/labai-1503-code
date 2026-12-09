@@ -3,6 +3,7 @@ env_setup.py — fill in .env by answering questions instead of editing the file
 
     python scripts/env_setup.py          # ask only for what's missing (CHANGE-ME)
     python scripts/env_setup.py --all    # walk through every main setting (Enter keeps the current value)
+    python scripts/env_setup.py intersight   # just one system: ai, intersight, aci or nd
 
 Also in the test menu (.\\lab.cmd -> s), and offered automatically when .env
 still has CHANGE-ME values.
@@ -317,8 +318,27 @@ def offer_key_file(path_str: str, ask=input, confirm: bool = True) -> None:
     print(f"  Saved {path}")
 
 
-def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list[str]:
-    """Returns the keys that changed."""
+SECTION_NAMES = {"ai": "AI model", "model": "AI model", "llm": "AI model",
+                 "intersight": "Intersight", "aci": "ACI", "apic": "ACI",
+                 "nd": "Nexus Dashboard", "nexus": "Nexus Dashboard"}
+
+
+def sections_from(names: list[str]) -> tuple[list[str], list[str]]:
+    """['ai', 'nd'] -> (['AI model', 'Nexus Dashboard'], unknown names)."""
+    found, unknown = [], []
+    for n in names:
+        sec = SECTION_NAMES.get(n.lower())
+        if sec is None:
+            unknown.append(n)
+        elif sec not in found:
+            found.append(sec)
+    return found, unknown
+
+
+def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass,
+        only: list[str] | None = None) -> list[str]:
+    """Returns the keys that changed. only=["Intersight"] walks through just that
+    system's settings (Enter keeps each current value)."""
     if not ENV.exists():
         shutil.copyfile(EXAMPLE, ENV)
         print("Created .env from .env.example.")
@@ -331,7 +351,8 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
         print(f"Removed {len(removed)} unneeded setting(s) (built-in defaults, or unused placeholders): {', '.join(removed)}")
     values = read_values(lines)
 
-    every = [(sec, f) for sec, fields in FIELDS for f in fields]
+    every = [(sec, f) for sec, fields in FIELDS for f in fields if not only or sec in only]
+    all_fields = all_fields or bool(only)
     todo = every if all_fields else [(sec, f) for sec, f in every if is_unset(values.get(f[0]))
                                      and not (f[0] in SKIP_WHEN_ABSENT and f[0] not in values)
                                      and not (f[0] in CLIENT_KEYS and basic_credential_set(values))]
@@ -352,7 +373,7 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
                 set_value(lines, key, new)
                 values[key] = new
                 changed.append(key)
-        if _check_key_file(lines, values, ask, ask_secret):
+        if (not only or "Intersight" in only) and _check_key_file(lines, values, ask, ask_secret):
             changed.append("INTERSIGHT_SECRET_KEY_FILE")
     except KeyboardInterrupt:
         print("\nStopped.")
@@ -406,4 +427,7 @@ def unset_keys() -> list[str]:
 
 
 if __name__ == "__main__":
-    run(all_fields="--all" in sys.argv)
+    names, unknown = sections_from([a for a in sys.argv[1:] if not a.startswith("--")])
+    if unknown:
+        sys.exit(f"Unknown system: {', '.join(unknown)}. Use: ai, intersight, aci, nd")
+    run(all_fields="--all" in sys.argv, only=names or None)

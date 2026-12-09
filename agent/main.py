@@ -239,7 +239,8 @@ class Agent:
 async def main():
     p = argparse.ArgumentParser(description="AI agent for the DC MCP lab")
     p.add_argument("--servers", nargs="*", help="only start these servers (default: all)")
-    p.add_argument("--ask", help="ask one question and exit")
+    p.add_argument("--ask", action="append",
+                   help="ask a question and exit; repeat it to ask follow-ups in the same conversation")
     args = p.parse_args()
 
     agent = Agent(args.servers)
@@ -249,7 +250,10 @@ async def main():
             print("No MCP servers started. Check .env and run scripts/check_lab.py.")
             return
         if args.ask:
-            await agent.ask(args.ask)
+            for question in args.ask:
+                if len(args.ask) > 1:        # show each prompt, so the output reads like a session
+                    print(f"{C['bold']}You:{C['off']} {question}")
+                await agent.ask(question)
         else:
             await agent.repl()
     finally:

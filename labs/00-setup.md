@@ -37,8 +37,10 @@ Already filled in for you: the AI gateway address, token address and model name
 (`LLM_BASE_URL`, `LLM_TOKEN_URL`, `LLM_DEPLOYMENT`), and the APIC user (`admin`).
 Everything else in `.env` has a built-in default.
 
-Made a typo? Run `.\lab.cmd setup --all` to go through every setting again
-(Enter keeps the current value), or `code .env` to edit the file directly.
+To redo just one system, run `.\lab.cmd setup ai`, `.\lab.cmd setup intersight`,
+`.\lab.cmd setup aci` or `.\lab.cmd setup nd` (Enter keeps each current value).
+`.\lab.cmd setup --all` goes through every setting, and `code .env` edits the
+file directly.
 
 ## Check the lab
 

@@ -46,7 +46,8 @@ cd C:\Users\demouser\labai-1503-code
 | 6 AI model test | Step 6: token, then plain chat, then tool calling |
 | 7 Agent › | Step 7 questions, Lab 05 cross-domain, Lab 06 report, interactive chat |
 | 8 Reports › | Step 9: report without AI, report through the agent, open latest |
-| s Set up .env | Step 2: fill in anything still `CHANGE-ME` |
+| l Lab prompts › | The prompts from Labs 01-06, one menu per lab: run them all in order in one conversation, or up to the one you pick (follow-ups keep their context). Prompts that change ACI (Lab 03, the Lab 06 delete) stop for your y/n approval. Also: ask your own question |
+| s Set up .env › | Step 2: everything still `CHANGE-ME`, or just one system: AI model, Intersight, ACI or Nexus Dashboard. Each one offers to test that system when you finish. Also: `.\lab.cmd setup ai`, `intersight`, `aci` or `nd` |
 | u Utilities › | Review every setting, edit `.env` by hand, audit log, saved runs, token refresh test (`t`), `git pull`, re-run setup |
 
 The steps below are the same tests done by hand. They're useful for seeing
