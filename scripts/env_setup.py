@@ -4,6 +4,9 @@ env_setup.py — fill in .env by answering questions instead of editing the file
     python scripts/env_setup.py          # ask only for what's missing (CHANGE-ME)
     python scripts/env_setup.py --all    # walk through every main setting (Enter keeps the current value)
     python scripts/env_setup.py intersight   # just one system: ai, intersight, aci or nd
+    python scripts/env_setup.py --from C:\\path\\lab-credentials.txt
+                                         # copy the values from a credentials file into .env first,
+                                         # then ask for whatever is still missing (see docs/lab-credentials.example.txt)
 
 Also in the test menu (.\\lab.cmd -> s), and offered automatically when .env
 still has CHANGE-ME values.
@@ -318,6 +321,55 @@ def offer_key_file(path_str: str, ask=input, confirm: bool = True) -> None:
     print(f"  Saved {path}")
 
 
+def import_credentials(lines: list[str], source: str) -> list[str]:
+    """Copy values from a credentials file (the same KEY=VALUE lines as .env, plus an
+    optional pasted Intersight key block) into .env. Prints key names, never values.
+    Only settings the wizard knows are imported; empty and CHANGE-ME values are skipped.
+    Returns the names that were set."""
+    path = Path(source.strip().strip('"'))
+    if not path.exists():
+        print(f"Credentials file not found: {path}")
+        return []
+    allowed = {f[0]: f[3] for _, fs in FIELDS for f in fs}
+    applied, ignored, key_block, in_key = [], [], [], False
+    for raw in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        line = raw.strip()
+        if line.startswith("-----BEGIN"):
+            in_key = True
+        if in_key:
+            key_block.append(line)
+            if line.startswith("-----END"):
+                in_key = False
+            continue
+        m = LINE.match(line)
+        if not m:
+            continue
+        key, value = m["key"], _unquote(_split(m["rest"])[0]).strip()
+        if key not in allowed:
+            ignored.append(key)
+        elif value and "CHANGE-ME" not in value:
+            if allowed[key] == "url":
+                value = tidy_url(value)
+            set_value(lines, key, value)
+            applied.append(key)
+            note = f" ({len(value)} characters)" if allowed[key] == "secret" else ""
+            print(f"  from file: {key}{note}")
+    if key_block:
+        target = key_path(read_values(lines).get("INTERSIGHT_SECRET_KEY_FILE") or "keys\\intersight.pem")
+        if target.exists():
+            print(f"  Intersight key file already exists: {target}")
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(key_block) + "\n", encoding="ascii", errors="ignore")
+            print(f"  from file: Intersight secret key saved to {target}")
+            applied.append("INTERSIGHT_SECRET_KEY_FILE")
+    if ignored:
+        print(f"  not .env settings, skipped: {', '.join(ignored)}")
+    if not applied:
+        print("  The file had no values to import.")
+    return applied
+
+
 SECTION_NAMES = {"ai": "AI model", "model": "AI model", "llm": "AI model",
                  "intersight": "Intersight", "aci": "ACI", "apic": "ACI",
                  "nd": "Nexus Dashboard", "nexus": "Nexus Dashboard"}
@@ -336,9 +388,10 @@ def sections_from(names: list[str]) -> tuple[list[str], list[str]]:
 
 
 def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass,
-        only: list[str] | None = None) -> list[str]:
+        only: list[str] | None = None, import_from: str | None = None) -> list[str]:
     """Returns the keys that changed. only=["Intersight"] walks through just that
-    system's settings (Enter keeps each current value)."""
+    system's settings (Enter keeps each current value). import_from is a credentials
+    file whose values are copied into .env first."""
     if not ENV.exists():
         shutil.copyfile(EXAMPLE, ENV)
         print("Created .env from .env.example.")
@@ -346,6 +399,10 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass,
     added = add_missing(lines)
     if added:
         print(f"Added {len(added)} new setting(s) from .env.example: {', '.join(added)}")
+    imported = []
+    if import_from:
+        print(f"Importing from {import_from}:")
+        imported = import_credentials(lines, import_from)
     removed = tidy(lines)
     if removed:
         print(f"Removed {len(removed)} unneeded setting(s) (built-in defaults, or unused placeholders): {', '.join(removed)}")
@@ -360,7 +417,7 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass,
         print(f"\n{len(todo)} setting(s) to fill in. Ctrl+C stops and keeps what you've entered.")
     else:
         print("Every setting is filled in. (Use --all, or menu s → all, to review or change them.)")
-    changed, section = list(added), None
+    changed, section = list(added) + imported, None
     try:
         for sec, (key, label, help_text, kind) in todo:
             if key in CLIENT_KEYS and basic_credential_set(values):
@@ -426,8 +483,20 @@ def unset_keys() -> list[str]:
             and not (k in CLIENT_KEYS and basic_credential_set(values))]
 
 
-if __name__ == "__main__":
-    names, unknown = sections_from([a for a in sys.argv[1:] if not a.startswith("--")])
+def cli(argv: list[str]) -> None:
+    """Shared by `python scripts/env_setup.py ...` and `.\\lab.cmd setup ...`."""
+    args, source = list(argv), None
+    if "--from" in args:
+        i = args.index("--from")
+        if i + 1 >= len(args):
+            sys.exit("--from needs the path of the credentials file")
+        source = args[i + 1]
+        del args[i:i + 2]
+    names, unknown = sections_from([a for a in args if not a.startswith("--")])
     if unknown:
         sys.exit(f"Unknown system: {', '.join(unknown)}. Use: ai, intersight, aci, nd")
-    run(all_fields="--all" in sys.argv, only=names or None)
+    run(all_fields="--all" in args, only=names or None, import_from=source)
+
+
+if __name__ == "__main__":
+    cli(sys.argv[1:])

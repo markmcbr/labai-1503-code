@@ -8,6 +8,7 @@ Quick check before the lab starts:   .\\lab.cmd preflight  (token, model, Inters
 Just get a token:                    .\\lab.cmd token       (add --refresh to test a refresh)
 Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
 Just one system:                     .\\lab.cmd setup ai | intersight | aci | nd
+From a credentials file:             .\\lab.cmd setup --from C:\\Users\\demouser\\lab-credentials.txt
 
 Each option runs the same scripts the test plan describes, shows their
 output live, and records PASS/FAIL. "Full test run" runs the whole plan
@@ -703,10 +704,7 @@ def main():
     if os.name == "nt":
         os.system("")  # ANSI colors in older Windows consoles
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
-        names, unknown = env_setup.sections_from([a for a in sys.argv[2:] if not a.startswith("--")])
-        if unknown:
-            sys.exit(f"Unknown system: {', '.join(unknown)}. Use: ai, intersight, aci, nd")
-        env_setup.run(all_fields="--all" in sys.argv, only=names or None)
+        env_setup.cli(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("preflight", "--preflight"):
         sys.exit(0 if preflight() == "PASS" else 1)
