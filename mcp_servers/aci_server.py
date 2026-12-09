@@ -131,7 +131,8 @@ def _check_name(*names: str):
 def aci_get_fabric_health() -> dict:
     """Overall fabric health score (0-100) and health per tenant."""
     fabric = _flat(_req("GET", "/api/mo/topology/health.json"))
-    tenants = _req("GET", "/api/class/fvTenant.json?rsp-include=health")
+    # The health score is a child object of each tenant (healthInst), so ask the APIC for that child
+    tenants = _req("GET", "/api/class/fvTenant.json?rsp-subtree=children&rsp-subtree-class=healthInst")
     per_tenant = []
     for t in tenants:
         attrs = t["fvTenant"]["attributes"]
