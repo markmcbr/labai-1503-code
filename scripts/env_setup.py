@@ -158,10 +158,16 @@ def tidy(lines: list[str]) -> list[str]:
     """Drop lines that only repeat a built-in default. Edits `lines` in place and
     returns the names removed."""
     removed, kept = [], []
+    values = read_values(lines)
+    basic = basic_credential_set(values)
     for line in lines:
         m = LINE.match(line)
         if m and m["key"] in BUILT_IN_DEFAULTS and \
                 _unquote(_split(m["rest"])[0]) == BUILT_IN_DEFAULTS[m["key"]]:
+            removed.append(m["key"])
+            continue
+        # with the one Basic value set, an unfilled client id / secret is just clutter
+        if m and basic and m["key"] in CLIENT_KEYS and is_unset(values.get(m["key"])):
             removed.append(m["key"])
             continue
         kept.append(line)
@@ -187,6 +193,8 @@ def tidy(lines: list[str]) -> list[str]:
 def add_missing(lines: list[str]) -> list[str]:
     """Copy settings that .env.example has and .env doesn't, with their comments."""
     have = set(read_values(lines))
+    if basic_credential_set(read_values(lines)):
+        have |= CLIENT_KEYS            # not needed; don't bring the placeholders back
     example = EXAMPLE.read_text(encoding="utf-8").splitlines(keepends=True)
     added, block = [], []
     for line in example:
@@ -313,12 +321,13 @@ def run(all_fields: bool = False, ask=input, ask_secret=getpass.getpass) -> list
         print(f"Added {len(added)} new setting(s) from .env.example: {', '.join(added)}")
     removed = tidy(lines)
     if removed:
-        print(f"Removed {len(removed)} setting(s) that only repeat a built-in default: {', '.join(removed)}")
+        print(f"Removed {len(removed)} unneeded setting(s) (built-in defaults, or unused placeholders): {', '.join(removed)}")
     values = read_values(lines)
 
     every = [(sec, f) for sec, fields in FIELDS for f in fields]
     todo = every if all_fields else [(sec, f) for sec, f in every if is_unset(values.get(f[0]))
-                                     and not (f[0] in SKIP_WHEN_ABSENT and f[0] not in values)]
+                                     and not (f[0] in SKIP_WHEN_ABSENT and f[0] not in values)
+                                     and not (f[0] in CLIENT_KEYS and basic_credential_set(values))]
     if todo:
         print(f"\n{len(todo)} setting(s) to fill in. Ctrl+C stops and keeps what you've entered.")
     else:
