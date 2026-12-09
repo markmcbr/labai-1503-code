@@ -477,8 +477,20 @@ def summary(rows: list[dict]):
 # menus
 # --------------------------------------------------------------------------
 
+def clear_screen():
+    """Wipe the screen so the next menu never draws over the last one. Rich's own clear
+    leaves old text behind in some Windows terminals (the new lines overwrite only the
+    start of the old ones), so use the system command there."""
+    sys.stdout.flush()
+    if os.name == "nt":
+        os.system("cls")
+    else:
+        os.system("clear")
+        console.clear()
+
+
 def header():
-    console.clear()
+    clear_screen()
     env = dotenv_values(ROOT / ".env")
     pod = " · ".join(f"{k} {(host_of(env.get(v)) or ('-',))[0]}" for k, v in
                      (("APIC", "APIC_URL"), ("ND", "ND_URL"), ("AI", "LLM_BASE_URL")))
