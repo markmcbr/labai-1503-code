@@ -1,11 +1,46 @@
 # Lab 00 — Setup and lab check (5 min)
 
-Your pod is already prepared: the repo is cloned to `C:\Users\demouser\labai-1503-code`
-and `.env` holds your pod's addresses and credentials. You only need to
-confirm everything is reachable. If the repo isn't there, clone it into
-`C:\Users\demouser` (see the quick start in the README).
+Your pod is usually already prepared: the repo is cloned to `C:\Users\demouser\labai-1503-code`
+and `.env` holds your pod's addresses and credentials. In that case go straight
+to [Check the lab](#check-the-lab).
 
-## Steps
+If the repo isn't there, clone it into `C:\Users\demouser` (see the quick start
+in the README). If `.env` still has `CHANGE-ME` values, fill it in first.
+
+## Fill in `.env` (only if it isn't already)
+
+`.env` lives in the repo folder and is never committed. You don't edit it by
+hand: run the wizard in the VS Code terminal.
+
+```powershell
+.\lab.cmd setup
+```
+
+It asks only for what is still `CHANGE-ME`. Secrets are hidden as you paste
+them, and each one is confirmed by typing it twice. After each secret it says
+how many characters it received (never the value), so you can tell a truncated
+paste from a good one.
+
+| It asks for | What to enter |
+|-------------|---------------|
+| **Basic credential** (`LLM_BASIC_AUTH`) | The whole value after `Basic ` in your token request (the base64 text of `client_id:client_secret`). Press Enter instead to type the client id and secret separately |
+| **AI gateway app key** (`LLM_APP_KEY`) | The app key issued to you |
+| **Intersight API key ID** (`INTERSIGHT_KEY_ID`) | The ID shown with your read-only Intersight API key |
+| **Intersight secret key** | The wizard offers to save it for you. Paste the whole key, from `-----BEGIN` to `-----END`. It is saved as `keys\intersight.pem` in the repo folder |
+| **APIC address** (`APIC_URL`) | `https://<APIC IP>` |
+| **APIC password** (`APIC_PASSWORD`) | The ACI simulator's admin password |
+| **Nexus Dashboard address** (`ND_URL`) | `https://<ND IP>`, no trailing slash |
+| **Nexus Dashboard username** (`ND_USER`) | The user the API key belongs to |
+| **Nexus Dashboard API key** (`ND_API_KEY`) | In ND: user menu (top right) → **Manage API keys** → **Add API key**. Copy it straight away; ND shows it once |
+
+Already filled in for you: the AI gateway address, token address and model name
+(`LLM_BASE_URL`, `LLM_TOKEN_URL`, `LLM_DEPLOYMENT`), and the APIC user (`admin`).
+Everything else in `.env` has a built-in default.
+
+Made a typo? Run `.\lab.cmd setup --all` to go through every setting again
+(Enter keeps the current value), or `code .env` to edit the file directly.
+
+## Check the lab
 
 1. On the jump host desktop, open **VS Code**.
 2. **File → Open Folder** → `C:\Users\demouser\labai-1503-code`.
