@@ -49,6 +49,7 @@ See [labs/README.md](labs/README.md) for the full plan.
 ## Quick start (jump host)
 
 ```powershell
+cd C:\Users\demouser
 git clone https://github.com/markmcbr/labai-1503-code.git
 cd labai-1503-code
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1

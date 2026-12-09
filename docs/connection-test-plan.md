@@ -30,7 +30,7 @@ Once Steps 1 and 2 are done (repo cloned, setup run, `.env` filled), every
 later step is a menu option, so there's nothing to type:
 
 ```powershell
-cd C:\lab\ai-dc-agent-lab
+cd C:\Users\demouser\labai-1503-code
 .\lab.cmd
 ```
 
@@ -70,10 +70,11 @@ code --version
 ✅ All three print a version. If `python` opens the Microsoft Store, install
 Python from python.org and tick **Add python.exe to PATH**.
 
-Get the repo and set it up:
+Get the repo and set it up. Clone it into your user folder, so the repo ends up at
+`C:\Users\demouser\labai-1503-code`:
 
 ```powershell
-mkdir C:\lab -Force; cd C:\lab
+cd C:\Users\demouser
 git clone https://github.com/markmcbr/labai-1503-code.git
 cd labai-1503-code
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1

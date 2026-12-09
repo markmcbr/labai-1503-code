@@ -1,13 +1,14 @@
 # Lab 00 — Setup and lab check (5 min)
 
-Your pod is already prepared: the repo is cloned to `C:\lab\ai-dc-agent-lab`
+Your pod is already prepared: the repo is cloned to `C:\Users\demouser\labai-1503-code`
 and `.env` holds your pod's addresses and credentials. You only need to
-confirm everything is reachable.
+confirm everything is reachable. If the repo isn't there, clone it into
+`C:\Users\demouser` (see the quick start in the README).
 
 ## Steps
 
 1. On the jump host desktop, open **VS Code**.
-2. **File → Open Folder** → `C:\lab\ai-dc-agent-lab`.
+2. **File → Open Folder** → `C:\Users\demouser\labai-1503-code`.
 3. Open a terminal: **Terminal → New Terminal**. It opens in the repo folder
    with the Python environment active (you'll see `(.venv)` in the prompt).
 4. Run the lab check:
