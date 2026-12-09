@@ -66,8 +66,9 @@ def _():
 @check("Intersight")
 def _():
     from intersight_auth import IntersightAuth
-    auth = IntersightAuth(api_key_id=os.getenv("INTERSIGHT_KEY_ID"),
-                          secret_key_filename=os.getenv("INTERSIGHT_SECRET_KEY_FILE"))
+    key = Path(os.getenv("INTERSIGHT_SECRET_KEY_FILE", "").strip())
+    key = key if key.is_absolute() else ROOT / key      # relative = inside the repo folder
+    auth = IntersightAuth(api_key_id=os.getenv("INTERSIGHT_KEY_ID"), secret_key_filename=str(key))
     base = os.getenv("INTERSIGHT_BASE_URL", "https://intersight.com").rstrip("/")
     r = requests.get(f"{base}/api/v1/compute/PhysicalSummaries?$count=true", auth=auth, timeout=30)
     r.raise_for_status()

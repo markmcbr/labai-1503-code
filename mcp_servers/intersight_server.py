@@ -8,7 +8,7 @@ two levels: the tool layer and the credential.
 Env (.env):
     INTERSIGHT_BASE_URL=https://intersight.com
     INTERSIGHT_KEY_ID=...
-    INTERSIGHT_SECRET_KEY_FILE=C:\\lab\\keys\\intersight.pem
+    INTERSIGHT_SECRET_KEY_FILE=keys\\intersight.pem   (relative to the repo folder)
 """
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ from intersight_auth import IntersightAuth
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
 
 BASE = os.getenv("INTERSIGHT_BASE_URL", "https://intersight.com").rstrip("/") + "/api/v1"
 READ = ToolAnnotations(readOnlyHint=True)
@@ -34,8 +35,9 @@ def _get_auth() -> IntersightAuth:
     """Load the API key on first use, so a bad key shows up as a tool error, not a crash."""
     global _auth
     if _auth is None:
-        _auth = IntersightAuth(api_key_id=os.getenv("INTERSIGHT_KEY_ID"),
-                               secret_key_filename=os.getenv("INTERSIGHT_SECRET_KEY_FILE"))
+        key = Path(os.getenv("INTERSIGHT_SECRET_KEY_FILE", "").strip())
+        key = key if key.is_absolute() else ROOT / key      # relative = inside the repo folder
+        _auth = IntersightAuth(api_key_id=os.getenv("INTERSIGHT_KEY_ID"), secret_key_filename=str(key))
     return _auth
 
 

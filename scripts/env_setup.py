@@ -41,7 +41,7 @@ FIELDS = [
     ]),
     ("Intersight", [
         ("INTERSIGHT_KEY_ID", "Intersight API key ID", "the long ID shown with the read-only API key", "text"),
-        ("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file", "full path to the .pem file", "path"),
+        ("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file", "keys\\intersight.pem puts it in the repo folder, next to .env (or a full path)", "path"),
         ("INTERSIGHT_BASE_URL", "Intersight address", "https://intersight.com unless you use an appliance", "url"),
     ]),
     ("ACI", [
@@ -279,11 +279,18 @@ def ask_value(key, label, help_text, kind, current, ask=input, ask_secret=getpas
         return raw
 
 
+def key_path(value: str) -> Path:
+    """A relative path (keys\\intersight.pem) is relative to the repo folder, so the
+    key sits inside the clone and shows in VS Code. Absolute paths are used as they are."""
+    p = Path(value.strip().strip('"').strip("'"))
+    return p if p.is_absolute() else ROOT / p
+
+
 def offer_key_file(path_str: str, ask=input, confirm: bool = True) -> None:
     """If the Intersight .pem doesn't exist, offer to create it from pasted text."""
     if not path_str or is_unset(path_str):
         return
-    path = Path(path_str)
+    path = key_path(path_str)
     if path.exists():
         print(f"  key file found: {path}")
         return
@@ -365,9 +372,9 @@ def _check_key_file(lines, values, ask, ask_secret) -> bool:
     """The key file path has a default, so it's never CHANGE-ME, but the file may
     not exist yet. Offer to paste the key or change the path. True if the path changed."""
     path = values.get("INTERSIGHT_SECRET_KEY_FILE", "")
-    if not path or is_unset(path) or Path(path).exists():
+    if not path or is_unset(path) or key_path(path).exists():
         return False
-    print(f"\n=== Intersight key file ===\n  {path} doesn't exist yet.")
+    print(f"\n=== Intersight key file ===\n  {key_path(path)} doesn't exist yet.")
     choice = ask("  p = paste the key and save it there, c = change the path, Enter = skip: ").strip().lower()
     if choice == "p":
         offer_key_file(path, ask, confirm=False)
@@ -377,7 +384,7 @@ def _check_key_file(lines, values, ask, ask_secret) -> bool:
         if new:
             set_value(lines, "INTERSIGHT_SECRET_KEY_FILE", new)
             values["INTERSIGHT_SECRET_KEY_FILE"] = new
-            if not Path(new).exists():
+            if not key_path(new).exists():
                 offer_key_file(new, ask)
             return True
     return False
