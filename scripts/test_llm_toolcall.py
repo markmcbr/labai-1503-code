@@ -4,6 +4,7 @@ same model adapter as the agent (agent/llm.py), so a PASS here means the
 agent will reach the model the same way.
 
     python scripts/test_llm_toolcall.py
+    python scripts/test_llm_toolcall.py --chat "Say hello" --tool "Is fabric X healthy? Use your tools."
 
 Test 0  token        — trade the client credentials for a token (skipped when
                        .env uses a fixed key instead)
@@ -61,7 +62,16 @@ def chat_hint(message: str) -> str:
     return "The endpoint, token or app key isn't right yet. Compare .env with your curl test."
 
 
+DEFAULT_CHAT = "Explain how quantum computing works in 100 words"
+DEFAULT_TOOL = "What is the health of the fabric named LAB-FABRIC? Use your tools."
+
+
 def main():
+    import argparse
+    p = argparse.ArgumentParser(description="Check the AI model: token, plain chat, tool calling.")
+    p.add_argument("--chat", default=DEFAULT_CHAT, help="question for the plain chat test")
+    p.add_argument("--tool", default=DEFAULT_TOOL, help="question for the tool calling test (the model should call get_fabric_health)")
+    args = p.parse_args()
     llm = LLM()
     print(f"Endpoint: {llm.url}\nFormat:   {llm.fmt}\nAuth:     "
           f"{'client credentials -> token' if llm.tokens else 'fixed key'}\n")
@@ -80,8 +90,7 @@ def main():
 
     print("Test 1 — plain chat")
     try:
-        reply = llm.chat([{"role": "user",
-                           "content": "Explain how quantum computing works in 100 words"}], [])
+        reply = llm.chat([{"role": "user", "content": args.chat}], [])
     except Exception as e:
         print(f"  FAIL  {redact(e)}")
         print(f"        {chat_hint(str(e))}")
@@ -90,8 +99,7 @@ def main():
 
     print("Test 2 — tool calling")
     try:
-        reply = llm.chat([{"role": "user", "content":
-                           "What is the health of the fabric named LAB-FABRIC? Use your tools."}], [TOOL])
+        reply = llm.chat([{"role": "user", "content": args.tool}], [TOOL])
     except Exception as e:
         print(f"  FAIL  {redact(e)}")
         print("        Plain chat works but the endpoint rejected the 'tools' field.")

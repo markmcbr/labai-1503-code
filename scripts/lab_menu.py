@@ -212,7 +212,17 @@ def t_token(refresh: bool = False):
 
 
 def t_model():
-    return run("AI model (token + chat + tool calling)", ["scripts/test_llm_toolcall.py"])
+    """Token, then a plain chat and a tool-calling question. Enter uses the standard
+    question; the test script holds those defaults."""
+    console.print("[dim]Type your own questions, or press Enter for the standard ones.[/]")
+    chat = ask("Question for the plain chat test (Enter = standard)")
+    tool = ask("Question for the tool calling test (the model should call get_fabric_health; Enter = standard)")
+    args = ["scripts/test_llm_toolcall.py"]
+    if chat:
+        args += ["--chat", chat]
+    if tool:
+        args += ["--tool", tool]
+    return run("AI model (token + chat + tool calling)", args)
 
 
 QUESTIONS = {
