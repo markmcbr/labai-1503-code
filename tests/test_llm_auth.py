@@ -230,7 +230,7 @@ class AuthTests(unittest.TestCase):
 
     def test_audit_log_scrubs_known_secrets(self):
         import tempfile
-        import main
+        import core as main                          # the agent loop (and its audit log) lives in agent/core.py
         from llm_auth import register_env_secrets
         register_env_secrets()                       # picks up LLM_CLIENT_SECRET and LLM_APP_KEY from the environment
         main.AUDIT_LOG = Path(tempfile.mkdtemp()) / "audit.jsonl"
@@ -243,7 +243,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(json.loads(line)["tool"], "t")   # still valid JSON
 
     def test_mcp_servers_do_not_inherit_model_credentials(self):
-        import main
+        import core as main
         os.environ["APIC_URL"] = "https://apic.example"
         env = main.child_env()
         self.assertEqual(env["APIC_URL"], "https://apic.example")   # lab settings still pass through
