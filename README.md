@@ -62,10 +62,14 @@ as the ACI password in `.env` has been tested, so the fabric builds while you ad
 and import the shared credentials. Its logic is in `scripts/lab_setup_core.py`; `scripts/lab_start.py`
 only draws the checklist.
 
-**Web page (optional):** `.\lab.cmd ui` shows the same checklist as a web page (`scripts/lab_ui.py`), with buttons
-and password fields for the two values you type by hand. It uses a Podman or Docker container when one
-works (`ui/Containerfile`, with the lab folder mounted), and otherwise runs with plain Python. Use the
-terminal checklist or the web page for one setup, not both.
+**Web page (Linux lab VM):** `./lab.sh ui` starts the lab web page in a Docker container and prints an access
+link. The page has four tabs: Setup (the same checklist, with buttons and a field for each value you type by
+hand), Agent (a chat that shows each tool call, with Approve and Deny buttons for changes to ACI), Status
+(the ACI fabric build and the lab check) and Audit (`logs/audit.jsonl`). It needs Docker and your user in the
+`docker` group. The code is in `ui/app` and the agent loop it shares with the terminal is `agent/core.py`.
+`./lab.sh ui stop` stops it, `./lab.sh ui logs` shows its output, and `./lab.sh ui rebuild` rebuilds the
+image. The container has no browser, so Lab 06 reports are made as HTML only (no PDF). Use the terminal
+checklist or the web page for one setup, not both.
 
 **Instructors:** after setup, run every test from one menu, with nothing to type:
 
@@ -84,18 +88,22 @@ The menu runs the same checks as [docs/connection-test-plan.md](docs/connection-
 ## Repo layout
 
 ```
-agent/          main.py (agent loop), llm.py (model adapter), llm_auth.py (gateway token), servers.json
+agent/          main.py (terminal chat), core.py (the agent loop as an event stream), llm.py (model adapter),
+                llm_auth.py (gateway token), servers.json
 mcp_servers/    intersight_server.py, aci_server.py, report_server.py  (ND's server runs on ND itself)
 labs/           step-by-step guides (+ images/ for screenshots)
 lab.cmd         test menu launcher (scripts/lab_menu.py)
-ui/             Containerfile for the setup web page (lab.cmd ui)
-scripts/        setup.ps1, check_lab.py, mcp_probe.py, test_token.py, test_llm_toolcall.py, bootstrap_aci_fabric.py,
-                test_aci_writes.py, test_report.py, lab_menu.py, env_setup.py,
-                lab_start.py + lab_setup_core.py (the attendee setup checklist), lab_ui.py (the same as a web page)
+lab.sh          Linux launcher (start, ui, the test menu); docker-compose.yml runs the web page
+ui/             the lab web page (./lab.sh ui): Dockerfile, requirements.txt, app/ (FastAPI server + static page)
+scripts/        setup.ps1, setup.sh, ui.sh, check_lab.py, mcp_probe.py, test_token.py, test_llm_toolcall.py,
+                bootstrap_aci_fabric.py, test_aci_writes.py, test_report.py, lab_menu.py, env_setup.py,
+                lab_start.py + lab_setup_core.py (the attendee setup checklist, shared by the terminal and the web page)
 docs/           connection-test-plan.md (instructor pre-flight)
 .vscode/        editor settings (mcp.json is not used by the labs: they run the agent in the terminal)
 tests/          test_llm_auth.py: offline check of the token handling (no accounts needed)
-                test_lab_setup.py, test_lab_ui.py: offline checks of the setup checklist and its web page
+                test_lab_setup.py: offline checks of the setup checklist
+                test_agent_core.py: offline checks of the agent event stream and the terminal chat
+                test_ui_app.py: offline checks of the web page (access, setup routes, chat, approvals)
 logs/           audit.jsonl, bootstrap-status.json, bootstrap.log, setup-state.json (created at runtime, git-ignored)
 reports/        generated reports + .snapshots/ (created at runtime, git-ignored)
 ```

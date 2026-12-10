@@ -45,7 +45,7 @@ FIELDS = [
     ]),
     ("Intersight", [
         ("INTERSIGHT_KEY_ID", "Intersight API key ID", "the long ID shown with the read-only API key", "text"),
-        ("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file", "keys\\intersight.pem puts it in the repo folder, next to .env (or a full path)", "path"),
+        ("INTERSIGHT_SECRET_KEY_FILE", "Intersight secret key file", "keys/intersight.pem puts it in the repo folder, next to .env (or a full path)", "path"),
         ("INTERSIGHT_BASE_URL", "Intersight address", "https://intersight.com unless you use an appliance", "url"),
     ]),
     ("ACI", [
@@ -284,7 +284,7 @@ def ask_value(key, label, help_text, kind, current, ask=input, ask_secret=getpas
 
 
 def key_path(value: str) -> Path:
-    """A relative path (keys\\intersight.pem) is relative to the repo folder, so the
+    """A relative path (keys/intersight.pem) is relative to the repo folder, so the
     key sits inside the clone and shows in VS Code. Absolute paths are used as they are."""
     p = Path(value.strip().strip('"').strip("'"))
     return p if p.is_absolute() else ROOT / p
@@ -355,7 +355,7 @@ def import_credentials(lines: list[str], source: str) -> list[str]:
             note = f" ({len(value)} characters)" if allowed[key] == "secret" else ""
             print(f"  from file: {key}{note}")
     if key_block:
-        target = key_path(read_values(lines).get("INTERSIGHT_SECRET_KEY_FILE") or "keys\\intersight.pem")
+        target = key_path(read_values(lines).get("INTERSIGHT_SECRET_KEY_FILE") or "keys/intersight.pem")
         if target.exists():
             print(f"  Intersight key file already exists: {target}")
         else:

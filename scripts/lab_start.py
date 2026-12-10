@@ -14,6 +14,7 @@ The steps live in lab_setup_core.py; this file only draws them. The full test me
 """
 from __future__ import annotations
 
+import getpass
 import os
 import sys
 from pathlib import Path
@@ -31,6 +32,8 @@ import lab_setup_core as core  # noqa: E402
 from lab_setup_core import BLOCKED, DONE, FAILED, PENDING, RUNNING, Status, Step  # noqa: E402
 
 console = Console(highlight=False)
+
+HIDDEN_INPUT = ("APIC_PASSWORD",)   # typed without echo; the ND API key shows so a paste can be checked
 
 MARKS = {DONE: ("DONE", "green"), RUNNING: ("RUNNING", "cyan"), FAILED: ("FAILED", "red"),
          PENDING: ("TO DO", "yellow"), BLOCKED: ("WAIT", "yellow")}
@@ -104,7 +107,28 @@ def draw(steps: list[Step], statuses: list[Status], default: str, notice: str = 
 def run_step(step: Step) -> None:
     console.print()
     console.rule(f"[bold]{step.title}")
-    if step.edit_needed():
+    if step.edit_needed() and step.env_key:
+        # Ask for the value here instead of opening an editor (nano over SSH is slow).
+        console.print(f"{step.how}\n")
+        hidden = step.env_key in HIDDEN_INPUT
+        shown_note = "Nothing shows as you type." if hidden else "The value shows as you paste it."
+        console.print(f"Type or paste the value for [bold]{step.env_key}[/] and press Enter. "
+                      f"{shown_note} Leave it empty to skip.")
+        try:
+            value = getpass.getpass("Value: ") if hidden else input("Value: ")
+        except (EOFError, KeyboardInterrupt):
+            return
+        if value.strip():
+            try:
+                size = core.set_env_value(step.env_key, value)
+            except ValueError as exc:
+                console.print(f"[red]{exc}[/]")
+                pause()
+                return
+            console.print(f"Saved {step.env_key} to .env ({size} characters).")
+        else:
+            return
+    elif step.edit_needed():
         console.print(f"{step.how}\n")
         console.print("Opening [bold].env[/] in VS Code. Make the change, save the file, then come back here.")
         core.open_in_editor(core.ENV)

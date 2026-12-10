@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI DC Agent Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>AI DC Agent Lab</h1>
+    <nav id="tabs">
+      <button type="button" data-tab="setup" class="active">Setup</button>
+      <button type="button" data-tab="agent">Agent</button>
+      <button type="button" data-tab="status">Status</button>
+      <button type="button" data-tab="audit">Audit</button>
+    </nav>
+    <span id="conn" class="conn" title="Connection to the lab VM">connecting</span>
+  </header>
+
+  <main>
+    <!-- Setup -->
+    <section id="tab-setup" class="tab">
+      <p class="lead">Work down the list. The ACI fabric builds itself in the background while you do the other steps.</p>
+      <div id="steps"></div>
+    </section>
+
+    <!-- Agent -->
+    <section id="tab-agent" class="tab" hidden>
+      <div class="agent-top">
+        <div id="agent-servers" class="servers"></div>
+        <div class="agent-actions">
+          <button type="button" id="btn-tools" class="small">Tools</button>
+          <button type="button" id="btn-reset" class="small">New chat</button>
+          <button type="button" id="btn-restart" class="small" title="Start the tool servers again, e.g. after a change in Setup">Restart tools</button>
+        </div>
+      </div>
+      <div id="tools-panel" class="tools-panel" hidden></div>
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <div id="agent-note" class="note" hidden></div>
+      <form id="ask-form" class="ask">
+        <textarea id="q" rows="2" maxlength="4000" placeholder="Ask about Intersight, ACI or Nexus Dashboard. Enter sends, Shift+Enter adds a line."></textarea>
+        <div class="ask-buttons">
+          <button type="submit" id="btn-send" class="primary">Send</button>
+          <button type="button" id="btn-stop" hidden>Stop</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Status -->
+    <section id="tab-status" class="tab" hidden>
+      <h2>ACI fabric</h2>
+      <div id="fabric" class="card"></div>
+      <h2>Lab check</h2>
+      <p class="lead">Tests Intersight, ACI, Nexus Dashboard and the AI model. Five PASS lines means you are ready.</p>
+      <div class="card">
+        <button type="button" id="btn-check" class="primary">Run the lab check</button>
+        <span id="check-state" class="muted"></span>
+        <pre id="check-lines" class="lines" hidden></pre>
+      </div>
+    </section>
+
+    <!-- Audit -->
+    <section id="tab-audit" class="tab" hidden>
+      <div class="audit-top">
+        <h2>Audit log</h2>
+        <button type="button" id="btn-audit" class="small">Refresh</button>
+      </div>
+      <p class="lead">Every tool call the agent makes, newest first. Writes you denied show as denied.</p>
+      <div id="audit" class="card"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

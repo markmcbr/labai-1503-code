@@ -47,7 +47,8 @@ LOGS = ROOT / "logs"
 BOOTSTRAP_STATUS = LOGS / "bootstrap-status.json"   # written by scripts/bootstrap_aci_fabric.py
 BOOTSTRAP_LOG = LOGS / "bootstrap.log"
 STATE_FILE = LOGS / "setup-state.json"
-CREDENTIALS_DEFAULT = r"C:\Users\demouser\lab-credentials.txt"
+CREDENTIALS_DEFAULT = r"C:\Users\demouser\lab-credentials.txt"   # jump host
+CREDENTIALS_LINUX = "/home/cisco/lab-info/setup-info.txt"         # Linux lab VM
 
 PENDING, RUNNING, DONE, FAILED, BLOCKED = "pending", "running", "done", "failed", "blocked"
 
@@ -173,7 +174,7 @@ def set_env_value(key: str, value: str) -> int:
 
 def credentials_file() -> Path:
     """The credentials file: LAB_CREDENTIALS_FILE if set, else the jump host default."""
-    candidates = [os.environ.get("LAB_CREDENTIALS_FILE", ""), CREDENTIALS_DEFAULT,
+    candidates = [os.environ.get("LAB_CREDENTIALS_FILE", ""), CREDENTIALS_LINUX, CREDENTIALS_DEFAULT,
                   str(Path.home() / "lab-credentials.txt")]
     for c in candidates:
         if c and Path(c).exists():
@@ -246,14 +247,14 @@ def bootstrap_status() -> Status:
     minutes = max(0, int((time.time() - started) // 60))
     if state == "running":
         if not _pid_alive(data.get("pid")):
-            return Status(FAILED, "The bootstrap stopped unexpectedly. See logs\\bootstrap.log")
+            return Status(FAILED, "The bootstrap stopped unexpectedly. See logs/bootstrap.log")
         if registered or pending:
             return Status(RUNNING, f"{active} of {registered} registered switches active, "
                                    f"{pending} waiting to be discovered ({minutes} min so far)")
         return Status(RUNNING, f"{message or 'Starting'} ({minutes} min so far)")
     if state == "done":
         return Status(DONE, f"The fabric is up: {active} switches active")
-    return Status(FAILED, f"{message or 'The bootstrap failed'}. See logs\\bootstrap.log")
+    return Status(FAILED, f"{message or 'The bootstrap failed'}. See logs/bootstrap.log")
 
 
 def start_bootstrap() -> Status:
@@ -358,15 +359,17 @@ def import_from_file(path: Path) -> tuple[list[str], str]:
 
 def credentials_action() -> Status:
     path = credentials_file()
+    # In the container the file is mounted at another path; say where it is on the VM
+    where = os.environ.get("LAB_CREDENTIALS_DISPLAY") or path
     if not path.exists():
-        return Status(FAILED, f"Credentials file not found: {path}")
+        return Status(FAILED, f"Credentials file not found: {where}")
     applied, text = import_from_file(path)
     names = applied
     shown = [line.strip() for line in text.splitlines() if line.strip().startswith(("from file", "Intersight"))]
     missing = _missing_credentials(values())
     if missing:
         return Status(FAILED, f"Imported {len(names)} setting(s), but still missing: {', '.join(missing)}", shown)
-    return Status(DONE, f"Imported {len(names)} setting(s) from {path}", shown)
+    return Status(DONE, f"Imported {len(names)} setting(s) from {where}", shown)
 
 
 def _nd_fp() -> str:
@@ -414,7 +417,7 @@ def lab_check_action() -> Status:
 def steps() -> list[Step]:
     return [
         Step("aci_password", "Add the ACI password to .env",
-             "Replace CHANGE-ME on the APIC_PASSWORD line with the password from the guide. "
+             "Enter the ACI password from the guide when asked; it is saved to .env. "
              "Then it tests the login and starts the ACI fabric bootstrap",
              aci_password_status, aci_password_action, manual=True,
              edit_needed=lambda: not is_set(values().get("APIC_PASSWORD")), env_key="APIC_PASSWORD"),
@@ -425,7 +428,7 @@ def steps() -> list[Step]:
              "Copies them from the credentials file into .env. Shows setting names only, never the values",
              credentials_status, credentials_action),
         Step("nd_key", "Create the Nexus Dashboard API key and add it to .env",
-             "Create the key in Nexus Dashboard, then put it on the ND_API_KEY line. Then it tests the key",
+             "Create the key in Nexus Dashboard, then paste it when asked; it is saved to .env. Then it tests the key",
              nd_key_status, nd_key_action, manual=True,
              edit_needed=lambda: not is_set(values().get("ND_API_KEY")), env_key="ND_API_KEY"),
         Step("lab_check", "Run the lab check",

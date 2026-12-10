@@ -1,0 +1,21 @@
+# The lab web page. Start it with  ./lab.sh ui  (it sets the variables below and prints the access link).
+services:
+  lab-ui:
+    build: ./ui
+    image: labai-1503-ui
+    container_name: labai-1503-ui
+    init: true                                   # cleans up the tool servers the agent starts
+    user: "${LAB_UID:-1000}:${LAB_GID:-1000}"    # the person running the lab, so .env and logs/ stay theirs
+    working_dir: /app/ui
+    command: ["python", "-m", "app.main"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/app                                   # the lab folder: code, .env, keys, logs, reports
+      - "${LAB_INFO_DIR:-./logs}:/lab-info:ro"   # the shared credentials file lives here (read-only)
+    environment:
+      LAB_CREDENTIALS_FILE: "/lab-info/${LAB_INFO_FILE:-setup-info.txt}"      # where the setup step looks inside the container
+      LAB_CREDENTIALS_DISPLAY: "${LAB_INFO_DIR:-.}/${LAB_INFO_FILE:-setup-info.txt}"   # what it says on the page
+      LAB_UI_PORT: "8080"
+      LAB_UI_ADDRESS: "${LAB_UI_ADDRESS:-localhost}"   # the address shown in the access link
+    restart: unless-stopped

@@ -12,3 +12,4 @@ logs/bootstrap-status.json
 logs/bootstrap-status.tmp
 logs/bootstrap.log
 logs/setup-state.json
+logs/ui-access.txt

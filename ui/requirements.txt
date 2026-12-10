@@ -1,0 +1,8 @@
+# What the lab web page needs inside its container. The first four are what the lab itself uses
+# (the same as the top-level requirements.txt, minus the Windows-only extras).
+mcp>=1.12,<2
+requests>=2.31
+python-dotenv>=1.0
+intersight-auth>=0.3
+fastapi>=0.115
+uvicorn[standard]>=0.30

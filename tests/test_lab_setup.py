@@ -245,7 +245,8 @@ class CredentialsStep(SetupCase):
     def test_missing_file_is_a_clear_failure(self):
         self.write_env(LLM_APP_KEY="CHANGE-ME")
         with mock.patch.dict(os.environ, {"LAB_CREDENTIALS_FILE": str(self.tmp / "nope.txt")}):
-            with mock.patch.object(core, "CREDENTIALS_DEFAULT", str(self.tmp / "also-nope.txt")):
+            with mock.patch.object(core, "CREDENTIALS_DEFAULT", str(self.tmp / "also-nope.txt")), \
+                    mock.patch.object(core, "CREDENTIALS_LINUX", str(self.tmp / "also-nope-2.txt")):
                 result = core.steps()[2].action()
         self.assertEqual(result.state, core.FAILED)
         self.assertIn("not found", result.detail)

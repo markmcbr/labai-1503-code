@@ -5,7 +5,7 @@ Start it from the repo root with:   .\\lab.cmd            (Windows)
                                      python scripts/lab_menu.py
 Skip the menu and run everything:    .\\lab.cmd full
 Setup checklist for attendees:       .\\lab.cmd start      (this menu is the troubleshooting tool)
-The same checklist as a web page:    .\\lab.cmd ui         (Podman or Docker if present, else Python)
+The lab web page (Linux VM):         ./lab.sh ui           (setup, agent chat, status, audit; runs in Docker)
 Quick check before the lab starts:   .\\lab.cmd preflight  (token, model, Intersight, ACI, ND; ~1 min)
 Just get a token:                    .\\lab.cmd token       (add --refresh to test a refresh)
 Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
@@ -715,9 +715,9 @@ def main():
         lab_start.main()
         return
     if len(sys.argv) > 1 and sys.argv[1] == "ui":
-        import lab_ui                         # the same checklist as a web page (Podman or Python)
-        lab_ui.main(sys.argv[2:])
-        return
+        # the web page runs in Docker on the Linux lab VM (scripts/ui.sh); it is not started from here
+        print("The lab web page runs on the Linux lab VM. There, run:  ./lab.sh ui")
+        sys.exit(0 if os.name != "nt" else 1)
     if len(sys.argv) > 1 and sys.argv[1] in ("preflight", "--preflight"):
         sys.exit(0 if preflight() == "PASS" else 1)
     if len(sys.argv) > 1 and sys.argv[1] == "token":

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The lab web page, in a Docker container. Normally run through the launcher:
+#   ./lab.sh ui            start it (if needed) and print the access link
+#   ./lab.sh ui stop       stop it
+#   ./lab.sh ui logs       show what it printed
+#   ./lab.sh ui rebuild    rebuild the image, then start it
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cmd="${1:-up}"
+ACCESS=logs/ui-access.txt
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not usable by this user."
+  echo "If it says 'permission denied', add yourself to the docker group and log in again:"
+  echo "    sudo usermod -aG docker \$USER"
+  exit 1
+fi
+
+# The container runs as this user, so .env and logs/ keep the right owner.
+export LAB_UID="$(id -u)" LAB_GID="$(id -g)"
+
+# Where the shared credentials file is on this VM. The container gets that folder, read-only.
+# Created here (as this user) if it is missing, so Docker does not create it as root.
+export LAB_INFO_DIR="${LAB_INFO_DIR:-/home/cisco/lab-info}"
+export LAB_INFO_FILE="${LAB_INFO_FILE:-setup-info.txt}"
+mkdir -p "$LAB_INFO_DIR"
+
+# The address to type in the browser: this VM's address on the way to the lab network.
+address="$(ip -4 route get 198.18.133.200 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)"
+[ -n "$address" ] || address="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+export LAB_UI_ADDRESS="${address:-localhost}"
+
+running() { [ "$(docker inspect -f '{{.State.Running}}' labai-1503-ui 2>/dev/null || true)" = "true" ]; }
+
+case "$cmd" in
+  up|start|rebuild)
+    [ -f .env ] || cp .env.example .env
+    mkdir -p logs
+    if [ "$cmd" = "rebuild" ]; then docker compose build; fi
+    old_id="$(docker inspect -f '{{.Id}}' labai-1503-ui 2>/dev/null || true)"
+    old_link="$(cat "$ACCESS" 2>/dev/null || true)"
+    # Does nothing if it is already running with the same settings. If a setting changed
+    # (or after a rebuild), Docker replaces the container and the page makes a new link.
+    docker compose up -d
+    new_id="$(docker inspect -f '{{.Id}}' labai-1503-ui 2>/dev/null || true)"
+    if [ "$old_id" = "$new_id" ] && running; then
+      echo "The lab page is already running."
+    else
+      for _ in $(seq 1 60); do
+        [ -s "$ACCESS" ] && [ "$(cat "$ACCESS")" != "$old_link" ] && break
+        sleep 1
+      done
+    fi
+    if [ ! -s "$ACCESS" ]; then
+      echo "The page did not start. See:  ./lab.sh ui logs"
+      exit 1
+    fi
+    echo
+    echo "Open this link in the browser on the jump host:"
+    echo
+    echo "    $(cat "$ACCESS")"
+    echo
+    echo "The link has a code that changes every time the page starts. Run  ./lab.sh ui  to see it again."
+    ;;
+  stop|down)
+    docker compose down
+    rm -f "$ACCESS"
+    ;;
+  logs)
+    docker compose logs --tail 100
+    ;;
+  *)
+    echo "Usage: ./lab.sh ui [up|stop|logs|rebuild]"
+    exit 2
+    ;;
+esac

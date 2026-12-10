@@ -8,7 +8,7 @@ two levels: the tool layer and the credential.
 Env (.env):
     INTERSIGHT_BASE_URL=https://intersight.com
     INTERSIGHT_KEY_ID=...
-    INTERSIGHT_SECRET_KEY_FILE=keys\\intersight.pem   (relative to the repo folder)
+    INTERSIGHT_SECRET_KEY_FILE=keys/intersight.pem   (relative to the repo folder)
 """
 from __future__ import annotations
 
