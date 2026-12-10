@@ -118,12 +118,12 @@ To edit by hand instead, run `code .env`. What goes where:
 |---------|---------------|
 | AI model | `LLM_BASE_URL` (`https://chat-ai.cisco.com`, no trailing slash), `LLM_BASIC_AUTH` (the whole Basic value from your curl test, base64 of `client_id:client_secret`), or else `LLM_CLIENT_ID` and `LLM_CLIENT_SECRET` (the two halves of it), and `LLM_APP_KEY`. `LLM_TOKEN_URL` is already set to the Cisco token endpoint. `LLM_URL` is built from the base URL and `LLM_DEPLOYMENT` (the model name); change the deployment only to use another model. The agent fetches a token from the client credentials itself, so there is no token to paste. |
 | Intersight | `INTERSIGHT_KEY_ID`, and save the secret key as `keys\intersight.pem` in the repo folder (the wizard can save it for you). |
-| ACI | `APIC_URL=https://<APIC_IP>`, `APIC_USER`, `APIC_PASSWORD` |
-| Nexus Dashboard | `ND_URL=https://<ND_IP>` (no trailing slash), `ND_USER`, `ND_API_KEY` |
+| ACI | `APIC_URL`, `APIC_USER`: lab constants, already set in `.env.example`. `APIC_PASSWORD` is the ACI admin password from the lab guide, which you add |
+| Nexus Dashboard | `ND_URL` (no trailing slash), `ND_USER`: lab constants, already set in `.env.example`. `ND_API_KEY` is the one you create |
 
 Create the ND API key in ND: **user menu (top right) → Manage API keys → Add
 API key**. Copy it right away: ND only shows it once. `ND_USER` must be the
-user the key belongs to.
+user the key belongs to (`admin` in the lab).
 
 ✅ `python scripts\check_lab.py --only env` → `PASS .env all values set`
 

@@ -27,18 +27,19 @@ paste from a good one.
 | **AI gateway app key** (`LLM_APP_KEY`) | The app key issued to you |
 | **Intersight API key ID** (`INTERSIGHT_KEY_ID`) | The ID shown with your read-only Intersight API key |
 | **Intersight secret key** | The wizard offers to save it for you. Paste the whole key, from `-----BEGIN` to `-----END`. It is saved as `keys\intersight.pem` in the repo folder |
-| **APIC address** (`APIC_URL`) | `https://<APIC IP>` |
-| **APIC password** (`APIC_PASSWORD`) | The ACI simulator's admin password |
-| **Nexus Dashboard address** (`ND_URL`) | `https://<ND IP>`, no trailing slash |
-| **Nexus Dashboard username** (`ND_USER`) | The user the API key belongs to |
+| **APIC password** (`APIC_PASSWORD`) | The ACI admin password from the lab guide (Topologies, Lab logins) |
 | **Nexus Dashboard API key** (`ND_API_KEY`) | In ND: user menu (top right) → **Manage API keys** → **Add API key**. Copy it straight away; ND shows it once |
 
 Already filled in for you: the AI gateway address, token address and model name
-(`LLM_BASE_URL`, `LLM_TOKEN_URL`, `LLM_DEPLOYMENT`), and the APIC user (`admin`).
+(`LLM_BASE_URL`, `LLM_TOKEN_URL`, `LLM_DEPLOYMENT`), and the ACI and Nexus Dashboard
+addresses and users (`APIC_URL`, `APIC_USER`, `ND_URL`, `ND_USER`). They are the same
+in every lab session, and are listed on the guide's Topologies page. The ACI password is
+the one exception: it is the same too, but you add it yourself.
 Everything else in `.env` has a built-in default.
 
 If the jump host has a credentials file (see `docs/lab-credentials.example.txt`
-for its format), load it in one step. The wizard shows only the names of what it
+for its format), load it in one step. It holds only the shared AI and Intersight secrets,
+and the import leaves the ND API key for you to enter. The wizard shows only the names of what it
 set, never the values, then asks for whatever is still missing:
 
 ```powershell
