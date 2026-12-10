@@ -10,10 +10,15 @@ in waves: first leaf -> spines -> remaining leaves).
 
 Naming plan: leaves leaf-101, leaf-102, ...  spines spine-201, spine-202, ...
 Uses the same code as the aci_register_node MCP tool, with the same checks.
+
+While it runs it keeps logs/bootstrap-status.json up to date (state, how many switches
+are registered and active, the last message), so a menu or a UI can show progress
+without reading this script's text output. A dry run does not write it.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -21,6 +26,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "mcp_servers"))
+
+STATUS_FILE = ROOT / "logs" / "bootstrap-status.json"
+_write_status_file = True      # a dry run changes nothing, including this file
+
+
+def write_status(state: str, message: str = "", **fields) -> None:
+    """Record progress: state is running, done or failed. Written to a temp file and then
+    swapped in, so a reader never sees half a file. Never stops the bootstrap."""
+    if not _write_status_file:
+        return
+    try:
+        STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATUS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"state": state, "message": message, "updated": time.time(),
+                                   "pid": os.getpid(), **fields}), encoding="utf-8")
+        os.replace(tmp, STATUS_FILE)
+    except OSError:
+        pass
 
 
 def main():
@@ -36,12 +59,15 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="list what would be registered, change nothing")
     args = ap.parse_args()
 
+    global _write_status_file
     if args.dry_run:
         os.environ["ACI_DRY_RUN"] = "true"
+        _write_status_file = False
     import aci_server as aci  # imported after setting dry run, which it reads at import time
 
     start, quiet = time.time(), 0
     print(f"Bootstrapping ACI fabric at {aci.URL}  (leaves from {args.leaf_start}, spines from {args.spine_start})\n")
+    write_status("running", "Starting", started=start, registered=0, active=0, pending=0)
 
     while True:
         try:
@@ -50,7 +76,9 @@ def main():
             print(f"[{int(time.time() - start):>4}s] APIC didn't answer ({type(e).__name__}); trying again")
             if time.time() - start > args.timeout:
                 print("\nTimed out. Check Fabric > Inventory > Fabric Membership in APIC.")
+                write_status("failed", "Timed out: the APIC did not answer", started=start)
                 sys.exit(1)
+            write_status("running", f"The APIC did not answer ({type(e).__name__}); trying again", started=start)
             time.sleep(args.poll)
             continue
         used_ids = {int(r["node_id"]) for r in m["registered"] if str(r["node_id"]).isdigit()}
@@ -83,6 +111,8 @@ def main():
         active = [r for r in switches if r["state"] == "active"]
         print(f"[{int(time.time() - start):>4}s] switches registered: {len(switches)}, active: {len(active)}, "
               f"pending: {len(m['pending'])}")
+        write_status("running", "Waiting for switches to be discovered and become active", started=start,
+                     registered=len(switches), active=len(active), pending=len(m["pending"]))
 
         quiet = quiet + 1 if not m["pending"] else 0
         all_active = switches and len(active) == len(switches)
@@ -92,13 +122,24 @@ def main():
             break
         if time.time() - start > args.timeout:
             print("\nTimed out. Check Fabric > Inventory > Fabric Membership in APIC.")
+            write_status("failed", "Timed out before every switch was active", started=start,
+                         registered=len(switches), active=len(active), pending=len(m["pending"]))
             sys.exit(1)
         time.sleep(args.poll)
 
     print("\nFabric is up:")
-    for r in sorted(aci._membership()["registered"], key=lambda r: int(r["node_id"])):
+    final = sorted(aci._membership()["registered"], key=lambda r: int(r["node_id"]))
+    for r in final:
         print(f"  {r['node_id']:>5}  {r['name']:<12} {r['role'] or '':<6} {r['serial']:<16} {r['state']}")
+    write_status("done", "Fabric is up", started=start, registered=len(final),
+                 active=sum(r["state"] == "active" for r in final), pending=0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException as e:          # a crash or Ctrl+C must not leave the status saying "running"
+        write_status("failed", "Stopped" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}"[:200])
+        raise

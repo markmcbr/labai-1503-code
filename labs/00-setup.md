@@ -7,10 +7,34 @@ to [Check the lab](#check-the-lab).
 If the repo isn't there, clone it into `C:\Users\demouser` (see the quick start
 in the README). If `.env` still has `CHANGE-ME` values, fill it in first.
 
-## Fill in `.env` (only if it isn't already)
+## Set up with the checklist
 
-`.env` lives in the repo folder and is never committed. You don't edit it by
-hand: run the wizard in the VS Code terminal.
+In the VS Code terminal, in the repo folder:
+
+```powershell
+.\lab.cmd start
+```
+
+It shows the setup steps with a status for each. Press Enter to run the next one, or type a
+step number. The steps, in order:
+
+| # | Step | What you do |
+|---|------|-------------|
+| 1 | Add the ACI password to `.env` | Replace `CHANGE-ME` on the `APIC_PASSWORD` line with the password from the guide. The checklist opens `.env`, tests the APIC login, then starts the fabric build |
+| 2 | Build the ACI fabric | Nothing. It runs in the background and takes several minutes. Its progress shows on this screen. Carry on with step 3 |
+| 3 | Import the AI and Intersight settings | Nothing. It copies them from the credentials file and shows setting names only |
+| 4 | Create the Nexus Dashboard API key and add it to `.env` | Create the key in Nexus Dashboard (user menu → **Manage API keys** → **Add API key**), put it on the `ND_API_KEY` line, then it tests the key |
+| 5 | Run the lab check | Once the fabric is up. Five PASS lines means you are ready |
+
+Close the checklist at any time with `q`. The fabric build keeps running, and
+`.\lab.cmd start` shows its progress again. If the build fails, its log is in `logs\bootstrap.log`.
+
+The full test menu (`.\lab.cmd`) is for troubleshooting.
+
+## Fill in `.env` with the wizard (alternative)
+
+`.env` lives in the repo folder and is never committed. Instead of the checklist you
+can answer questions in the VS Code terminal.
 
 ```powershell
 .\lab.cmd setup

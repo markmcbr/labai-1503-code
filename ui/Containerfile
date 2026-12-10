@@ -1,0 +1,12 @@
+# The lab setup page. Build once (the launcher does it for you):
+#   podman build -t labai-1503-ui -f ui/Containerfile ui
+# The lab folder is mounted at /app when it runs, so .env, keys\intersight.pem and logs\
+# stay in the folder VS Code has open. Nothing secret is baked into the image.
+FROM python:3.12-slim
+WORKDIR /app
+# What the setup steps and the lab check import: the MCP SDK (the ACI server, the lab check),
+# requests, python-dotenv and the Intersight signing library.
+RUN pip install --no-cache-dir "mcp>=1.12,<2" requests python-dotenv intersight-auth
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 LAB_UI_HOST=0.0.0.0
+EXPOSE 8080
+CMD ["python", "scripts/lab_ui.py", "--serve"]

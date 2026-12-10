@@ -53,14 +53,24 @@ cd C:\Users\demouser
 git clone https://github.com/markmcbr/labai-1503-code.git
 cd labai-1503-code
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
-.\lab.cmd setup            # answer the questions; it writes .env
-.\.venv\Scripts\python.exe scripts\check_lab.py
+.\lab.cmd start            # the setup checklist: ACI password, fabric build, credentials, ND key, lab check
 .\.venv\Scripts\python.exe agent\main.py
 ```
+
+`.\lab.cmd start` is the attendee's setup. It starts the ACI fabric bootstrap in the background as soon
+as the ACI password in `.env` has been tested, so the fabric builds while you add the Nexus Dashboard key
+and import the shared credentials. Its logic is in `scripts/lab_setup_core.py`; `scripts/lab_start.py`
+only draws the checklist.
+
+**Web page (optional):** `.\lab.cmd ui` shows the same checklist as a web page (`scripts/lab_ui.py`), with buttons
+and password fields for the two values you type by hand. It uses a Podman or Docker container when one
+works (`ui/Containerfile`, with the lab folder mounted), and otherwise runs with plain Python. Use the
+terminal checklist or the web page for one setup, not both.
 
 **Instructors:** after setup, run every test from one menu, with nothing to type:
 
 ```powershell
+.\lab.cmd start       # the attendee setup checklist
 .\lab.cmd             # the test menu
 .\lab.cmd preflight   # about a minute: token, model, Intersight, ACI, Nexus Dashboard
 .\lab.cmd full        # run the whole test plan unattended; results saved in logs\test-runs\
@@ -78,11 +88,14 @@ agent/          main.py (agent loop), llm.py (model adapter), llm_auth.py (gatew
 mcp_servers/    intersight_server.py, aci_server.py, report_server.py  (ND's server runs on ND itself)
 labs/           step-by-step guides (+ images/ for screenshots)
 lab.cmd         test menu launcher (scripts/lab_menu.py)
+ui/             Containerfile for the setup web page (lab.cmd ui)
 scripts/        setup.ps1, check_lab.py, mcp_probe.py, test_token.py, test_llm_toolcall.py, bootstrap_aci_fabric.py,
-                test_aci_writes.py, test_report.py, lab_menu.py, env_setup.py
+                test_aci_writes.py, test_report.py, lab_menu.py, env_setup.py,
+                lab_start.py + lab_setup_core.py (the attendee setup checklist), lab_ui.py (the same as a web page)
 docs/           connection-test-plan.md (instructor pre-flight)
 .vscode/        editor settings (mcp.json is not used by the labs: they run the agent in the terminal)
 tests/          test_llm_auth.py: offline check of the token handling (no accounts needed)
-logs/           audit.jsonl (created at runtime, git-ignored)
+                test_lab_setup.py, test_lab_ui.py: offline checks of the setup checklist and its web page
+logs/           audit.jsonl, bootstrap-status.json, bootstrap.log, setup-state.json (created at runtime, git-ignored)
 reports/        generated reports + .snapshots/ (created at runtime, git-ignored)
 ```

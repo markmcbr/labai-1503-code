@@ -4,6 +4,8 @@ lab_menu.py — one menu for every lab test, so nothing has to be typed.
 Start it from the repo root with:   .\\lab.cmd            (Windows)
                                      python scripts/lab_menu.py
 Skip the menu and run everything:    .\\lab.cmd full
+Setup checklist for attendees:       .\\lab.cmd start      (this menu is the troubleshooting tool)
+The same checklist as a web page:    .\\lab.cmd ui         (Podman or Docker if present, else Python)
 Quick check before the lab starts:   .\\lab.cmd preflight  (token, model, Intersight, ACI, ND; ~1 min)
 Just get a token:                    .\\lab.cmd token       (add --refresh to test a refresh)
 Fill in .env by answering questions: .\\lab.cmd setup     (add --all to review every setting)
@@ -495,7 +497,9 @@ def header():
     env = dotenv_values(ROOT / ".env")
     pod = " · ".join(f"{k} {(host_of(env.get(v)) or ('-',))[0]}" for k, v in
                      (("APIC", "APIC_URL"), ("ND", "ND_URL"), ("AI", "LLM_BASE_URL")))
-    console.print(Panel(f"[bold]AI DC Agent Lab — test menu[/]\n[dim]{pod}[/]", style="cyan", expand=False))
+    console.print(Panel(f"[bold]AI DC Agent Lab — test menu[/]\n[dim]{pod}[/]\n"
+                        f"[dim]Setting up the lab? Use the checklist instead: .\\lab.cmd start[/]",
+                        style="cyan", expand=False))
     if session:
         last = session[-6:]
         console.print("  ".join(
@@ -705,6 +709,14 @@ def main():
         os.system("")  # ANSI colors in older Windows consoles
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
         env_setup.cli(sys.argv[2:])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "start":
+        import lab_start                      # the attendee's setup checklist
+        lab_start.main()
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "ui":
+        import lab_ui                         # the same checklist as a web page (Podman or Python)
+        lab_ui.main(sys.argv[2:])
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("preflight", "--preflight"):
         sys.exit(0 if preflight() == "PASS" else 1)
