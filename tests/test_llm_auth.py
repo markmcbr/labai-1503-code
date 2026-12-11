@@ -16,6 +16,7 @@ import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,8 @@ class Fake(BaseHTTPRequestHandler):
     issued = 0
     expires_in = 3600
     reject_chat_once = False
+    busy_chat_left = 0           # how many chat calls get a 429 first
+    busy_header = None           # Retry-After header to send with the 429, if any
     seen_chat_bodies: list = []
     seen_chat_auth: list = []
     seen_chat_headers: list = []
@@ -67,6 +70,18 @@ class Fake(BaseHTTPRequestHandler):
             Fake.seen_chat_headers.append({"api-key": self.headers.get("api-key"),
                                            "authorization": self.headers.get("Authorization")})
             Fake.seen_chat_bodies.append(json.loads(raw))
+            if Fake.busy_chat_left > 0:
+                Fake.busy_chat_left -= 1
+                data = json.dumps({"error": {"message": "Requests have exceeded the throughput limit on your "
+                                                        "deployment: Please retry after 20637.12 milliseconds.",
+                                             "code": "RateLimitReached"}}).encode()
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                if Fake.busy_header:
+                    self.send_header("Retry-After", Fake.busy_header)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             if Fake.reject_chat_once:
                 Fake.reject_chat_once = False
                 return self._send(401, {"error": "token expired"})
@@ -89,6 +104,7 @@ class AuthTests(unittest.TestCase):
 
     def setUp(self):
         Fake.issued, Fake.expires_in, Fake.reject_chat_once = 0, 3600, False
+        Fake.busy_chat_left, Fake.busy_header = 0, None
         Fake.seen_chat_bodies, Fake.seen_chat_auth, Fake.seen_chat_headers = [], [], []
         for k in [k for k in os.environ if k.startswith("LLM_")]:
             del os.environ[k]
@@ -207,6 +223,45 @@ class AuthTests(unittest.TestCase):
         Fake.reject_chat_once = True                 # gateway says 401 once
         self.assertEqual(llm.chat([{"role": "user", "content": "hi"}], [])["content"], "READY")
         self.assertEqual(llm.tokens.fetches, 2)      # a new token was fetched for the retry
+
+    def test_chat_waits_out_a_429_as_the_gateway_asks_and_retries(self):
+        from llm import LLM
+        llm = LLM()
+        Fake.busy_chat_left = 2                      # two 429s, then a good reply
+        with mock.patch("llm.time.sleep") as sleep:
+            self.assertEqual(llm.chat([{"role": "user", "content": "hi"}], [])["content"], "READY")
+        self.assertEqual([round(c.args[0], 1) for c in sleep.call_args_list], [20.6, 20.6])
+
+    def test_retry_after_header_wins_over_the_body(self):
+        from llm import LLM
+        llm = LLM()
+        Fake.busy_chat_left, Fake.busy_header = 1, "4"
+        with mock.patch("llm.time.sleep") as sleep:
+            llm.chat([{"role": "user", "content": "hi"}], [])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [4.0])
+
+    def test_gives_up_after_retries_with_a_plain_message(self):
+        from llm import LLM
+        llm = LLM()
+        Fake.busy_chat_left = 99
+        with mock.patch("llm.time.sleep") as sleep:
+            with self.assertRaises(RuntimeError) as cm:
+                llm.chat([{"role": "user", "content": "hi"}], [])
+        msg = str(cm.exception)
+        self.assertIn("busy", msg)
+        self.assertIn("about 21 seconds", msg)
+        self.assertEqual(sleep.call_count, 3)        # LLM_RETRIES default: 3 waits, 4 tries in all
+        for secret in (CLIENT_SECRET, APP_KEY, GOOD_BASIC):
+            self.assertNotIn(secret, msg)
+
+    def test_other_errors_are_not_retried(self):
+        from llm import LLM
+        llm = LLM()
+        llm.url = f"{self.base}/nope"                # 404
+        with mock.patch("llm.time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "LLM HTTP 404"):
+                llm.chat([{"role": "user", "content": "hi"}], [])
+        sleep.assert_not_called()
 
     def test_chat_error_hides_secrets(self):
         from llm import LLM

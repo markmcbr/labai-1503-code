@@ -15,11 +15,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 import uuid
 
 import requests
 
 from llm_auth import TokenProvider, redact, register_secret
+
+# Replies that mean "slow down, try again shortly"
+BUSY_CODES = (429, 503)
 
 # JSON Schema keys the native Gemini API rejects in function declarations
 _GEMINI_DROP_KEYS = {"$schema", "additionalProperties", "title", "default", "examples"}
@@ -81,6 +86,7 @@ class LLM:
         self.stop = [x for x in os.getenv("LLM_STOP", "").split(",") if x]
         self.verify = os.getenv("LLM_VERIFY_TLS", "true").lower() == "true"
         self.timeout = int(os.getenv("LLM_TIMEOUT", "120"))
+        self.retries = int(os.getenv("LLM_RETRIES", "3"))     # how many times to wait out a busy reply
 
     # ---- shared helpers -------------------------------------------------
     def _headers(self, force_token: bool = False) -> dict:
@@ -120,11 +126,7 @@ class LLM:
             return f"token ok, {self.tokens.expires_in}s" if self.tokens.fetches else "token not fetched yet"
         return "static key" if self.api_key else "no key"
 
-    def _post(self, endpoint: str, body: dict) -> dict:
-        if self.app_key and self.key_field:
-            body[self.key_field] = (json.dumps({self.key_json_key: self.app_key})
-                                    if self.key_json_key else self.app_key)
-        params = {"api-version": self.api_version} if self.api_version else None
+    def _send(self, endpoint: str, body: dict, params) -> requests.Response:
         for attempt in (1, 2):
             try:
                 r = requests.post(endpoint, headers=self._headers(force_token=attempt == 2), json=body,
@@ -135,7 +137,41 @@ class LLM:
             # get a new one and try once more before giving up.
             if r.status_code == 401 and self.tokens and attempt == 1:
                 continue
-            break
+            return r
+
+    def _busy_wait(self, r: requests.Response, n: int) -> float:
+        """Seconds to wait before retrying a busy reply: the gateway's own Retry-After (header,
+        or the 'Please retry after N milliseconds' text it puts in the body), else a short
+        growing pause. Kept between 1 and 30 seconds."""
+        header = (r.headers.get("Retry-After") or "").strip()
+        said = re.search(r"retry after\s*(\d+(?:\.\d+)?)\s*(milliseconds|ms|seconds|s)\b", r.text or "", re.I)
+        if re.fullmatch(r"\d+(\.\d+)?", header):
+            secs = float(header)
+        elif said:
+            secs = float(said.group(1))
+            if said.group(2).lower() in ("ms", "milliseconds"):
+                secs /= 1000
+        else:
+            secs = 2 ** (n + 1)
+        return min(max(secs, 1.0), 30.0)
+
+    def _post(self, endpoint: str, body: dict) -> dict:
+        if self.app_key and self.key_field:
+            body[self.key_field] = (json.dumps({self.key_json_key: self.app_key})
+                                    if self.key_json_key else self.app_key)
+        params = {"api-version": self.api_version} if self.api_version else None
+        # 429 (throughput limit) and 503 are the gateway asking us to slow down. The lab's
+        # deployment is shared by the whole room, so wait as it asks and try again.
+        for retry in range(self.retries + 1):
+            r = self._send(endpoint, body, params)
+            if r.status_code not in BUSY_CODES or retry == self.retries:
+                break
+            time.sleep(self._busy_wait(r, retry))
+        if r.status_code in BUSY_CODES:
+            wait = self._busy_wait(r, self.retries)
+            raise RuntimeError(f"The model is busy: the gateway's throughput limit for this deployment "
+                               f"was hit (HTTP {r.status_code}), and it is shared by the room. "
+                               f"Wait about {wait:.0f} seconds and ask again.")
         if r.status_code >= 400:
             raise RuntimeError(f"LLM HTTP {r.status_code}: {redact(r.text, 800)}")
         return r.json()
