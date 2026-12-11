@@ -40,16 +40,17 @@ case "$cmd" in
     mkdir -p logs
     if [ "$cmd" = "rebuild" ]; then docker compose build; fi
     old_id="$(docker inspect -f '{{.Id}}' labai-1503-ui 2>/dev/null || true)"
-    old_link="$(cat "$ACCESS" 2>/dev/null || true)"
+    marker="$(mktemp)"        # a restarted page rewrites the address file after this moment
+    trap 'rm -f "$marker"' EXIT
     # Does nothing if it is already running with the same settings. If a setting changed
-    # (or after a rebuild), Docker replaces the container and the page makes a new link.
+    # (or after a rebuild), Docker replaces the container and the page writes its address again.
     docker compose up -d
     new_id="$(docker inspect -f '{{.Id}}' labai-1503-ui 2>/dev/null || true)"
     if [ "$old_id" = "$new_id" ] && running; then
       echo "The lab page is already running."
     else
       for _ in $(seq 1 60); do
-        [ -s "$ACCESS" ] && [ "$(cat "$ACCESS")" != "$old_link" ] && break
+        [ -s "$ACCESS" ] && [ "$ACCESS" -nt "$marker" ] && break
         sleep 1
       done
     fi
@@ -58,11 +59,17 @@ case "$cmd" in
       exit 1
     fi
     echo
-    echo "Open this link in the browser on the jump host:"
-    echo
-    echo "    $(cat "$ACCESS")"
-    echo
-    echo "The link has a code that changes every time the page starts. Run  ./lab.sh ui  to see it again."
+    if grep -q '?t=' "$ACCESS"; then
+      echo "Open this link in the browser on the jump host:"
+      echo
+      echo "    $(cat "$ACCESS")"
+      echo
+      echo "The link has a code that changes every time the page starts. Run  ./lab.sh ui  to see it again."
+    else
+      echo "Open this address in the browser on the jump host:"
+      echo
+      echo "    $(cat "$ACCESS")"
+    fi
     ;;
   stop|down)
     docker compose down

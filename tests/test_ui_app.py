@@ -6,6 +6,7 @@ test_ui_app.py - offline checks of the lab web page (ui/app).
 The page's server runs in-process with a temporary folder behind it, and a fake model and
 fake tool session stand in for the real ones. Covers:
   - the access link, the cookie, and that nothing works without it
+  - open mode (no token): the plain address works, but only by IP address or an expected name
   - same-site checks on every change and on the chat socket
   - the setup routes: steps, saving the two settings, running a step, fabric numbers
   - the chat: answers, tool cards, the audit log, reload, stop and reset
@@ -16,6 +17,7 @@ fake tool session stand in for the real ones. Covers:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -59,6 +61,7 @@ class FakeAgent(agent_core.Agent):
 
 class AppCase(base.SetupCase):
     approval_timeout = 5.0
+    open_access = False          # True: no token, the plain address works
 
     def setUp(self):
         super().setUp()
@@ -79,7 +82,8 @@ class AppCase(base.SetupCase):
             self.agents.append(agent)
             return agent
 
-        self.app = create_app(TOKEN, agent_factory=factory, approval_timeout=self.approval_timeout)
+        self.app = create_app(TOKEN, agent_factory=factory, approval_timeout=self.approval_timeout,
+                              open_access=self.open_access, allowed_hosts=["testserver"])
         self.client = TestClient(self.app, base_url="http://testserver")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
@@ -177,6 +181,101 @@ class Access(AppCase):
         self.assertEqual(self.client.get("/nope").status_code, 404)
         self.assertEqual(self.client.get("/docs").status_code, 404)
         self.assertEqual(self.client.get("/openapi.json").status_code, 404)
+
+
+class OpenAccess(AppCase):
+    """LAB_UI_ACCESS=open: the plain address works with no token, but not from anywhere."""
+    open_access = True
+
+    def anon(self, base_url="http://testserver"):
+        return TestClient(self.app, base_url=base_url)
+
+    def test_the_plain_address_works_with_no_token_and_sets_no_cookie(self):
+        anon = self.anon()
+        for path in ("/", "/api/steps", "/api/fabric", "/api/audit"):
+            r = anon.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertNotIn("set-cookie", r.headers, path)
+
+    def test_an_old_link_with_a_token_just_opens_the_page(self):
+        r = self.anon().get("/?t=anything", follow_redirects=False)
+        self.assertEqual(r.status_code, 200)
+
+    def test_changes_still_need_the_same_site_origin(self):
+        anon = self.anon()
+        body = {"key": "APIC_PASSWORD", "value": SECRET}
+        for headers in ({}, {"origin": "http://evil.example"}, {"origin": "http://testserver.evil.example"}):
+            self.assertEqual(anon.post("/api/env", json=body, headers=headers).status_code, 403, headers)
+        self.assertNotIn(SECRET, (self.tmp / ".env").read_text())
+        self.assertEqual(anon.post("/api/env", json=body, headers=ORIGIN).status_code, 200)
+
+    def test_a_name_the_lab_does_not_expect_is_refused_even_with_a_matching_origin(self):
+        """DNS rebinding: a page on evil.example points that name at the VM. Host and Origin
+        then agree, so only the host check stops it."""
+        evil = self.anon("http://evil.example:8080")
+        self.assertEqual(evil.get("/").status_code, 403)
+        self.assertEqual(evil.get("/api/audit").status_code, 403)
+        r = evil.post("/api/env", json={"key": "APIC_PASSWORD", "value": SECRET},
+                      headers={"origin": "http://evil.example:8080"})
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn(SECRET, (self.tmp / ".env").read_text())
+        with self.assertRaises(WebSocketDisconnect):
+            with evil.websocket_connect("/ws/agent", headers={"origin": "http://evil.example:8080"}):
+                pass
+
+    def test_ip_addresses_and_the_expected_names_are_accepted(self):
+        for base_url in ("http://198.18.134.51:8080", "http://10.0.0.5", "http://[::1]:8080",
+                         "http://localhost:8080", "http://testserver"):
+            self.assertEqual(self.anon(base_url).get("/").status_code, 200, base_url)
+
+    def test_the_chat_socket_works_without_a_cookie_but_only_from_this_site(self):
+        anon = self.anon()
+        with anon.websocket_connect("/ws/agent", headers=ORIGIN) as ws:
+            hello, _ = self.until(ws, "hello")
+            self.assertIn("servers", hello)
+        for headers in ({}, {"origin": "http://evil.example"}):
+            with self.assertRaises(WebSocketDisconnect):
+                with anon.websocket_connect("/ws/agent", headers=headers):
+                    pass
+
+    def test_the_default_still_needs_the_token(self):
+        """Not passing open_access keeps the locked-down behaviour."""
+        locked = TestClient(create_app(TOKEN, agent_factory=lambda approver: None), base_url="http://testserver")
+        self.assertEqual(locked.get("/").status_code, 401)
+        self.assertEqual(locked.get("/api/steps").status_code, 401)
+
+
+class MainStartup(unittest.TestCase):
+    """app.main: the address it writes and prints, for each LAB_UI_ACCESS setting."""
+
+    def run_main(self, env):
+        from app import main as app_main
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "logs" / "ui-access.txt"
+            with mock.patch.dict("os.environ", env, clear=False), \
+                    mock.patch.object(app_main, "access_file", return_value=path), \
+                    mock.patch.object(app_main.uvicorn, "run") as run:
+                for k in ("LAB_UI_ACCESS", "LAB_UI_HOSTS", "LAB_UI_TOKEN"):
+                    if k not in env:
+                        os.environ.pop(k, None)
+                app_main.main()
+            return path.read_text().strip(), run.call_args[0][0]
+
+    def test_open_mode_writes_the_plain_address_and_serves_without_a_token(self):
+        link, app = self.run_main({"LAB_UI_ACCESS": "open", "LAB_UI_ADDRESS": "198.18.134.51"})
+        self.assertEqual(link, "http://198.18.134.51:8080")
+        self.assertEqual(TestClient(app, base_url="http://198.18.134.51:8080").get("/api/steps").status_code, 200)
+
+    def test_open_mode_accepts_extra_names_from_lab_ui_hosts(self):
+        _, app = self.run_main({"LAB_UI_ACCESS": "open", "LAB_UI_ADDRESS": "198.18.134.51",
+                                "LAB_UI_HOSTS": "dcai-agent.lab, other.lab"})
+        self.assertEqual(TestClient(app, base_url="http://dcai-agent.lab:8080").get("/").status_code, 200)
+        self.assertEqual(TestClient(app, base_url="http://evil.example:8080").get("/").status_code, 403)
+
+    def test_the_default_is_the_token_link(self):
+        link, app = self.run_main({"LAB_UI_ADDRESS": "198.18.134.51", "LAB_UI_TOKEN": "tok-123"})
+        self.assertEqual(link, "http://198.18.134.51:8080/?t=tok-123")
+        self.assertEqual(TestClient(app, base_url="http://198.18.134.51:8080").get("/api/steps").status_code, 401)
 
 
 # ===================================================================

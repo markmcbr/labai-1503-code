@@ -29,4 +29,8 @@ services:
       LAB_CREDENTIALS_DISPLAY: "${LAB_INFO_DIR:-.}/${LAB_INFO_FILE:-setup-info.txt}"   # what it says on the page
       LAB_UI_PORT: "8080"
       LAB_UI_ADDRESS: "${LAB_UI_ADDRESS:-localhost}"   # the address shown in the access link
+      # open: the plain address http://<vm-ip>:8080 works with no login, for anyone who can reach the port.
+      # Fine for a lab network only the attendee's jump host can reach. Set LAB_UI_ACCESS=token before
+      # ./lab.sh ui for a random access link instead.
+      LAB_UI_ACCESS: "${LAB_UI_ACCESS:-open}"
     restart: unless-stopped

@@ -4,11 +4,16 @@ server.py - the lab web page: setup checklist, agent chat, fabric status, audit 
     ./lab.sh ui            starts it in a container and prints the address
     python -m app.main     what runs inside the container (see ui/Dockerfile)
 
-How it is protected (the port is reachable from the lab network):
-  - Every start makes a new random access token. The address that is printed contains it.
-    Opening that address sets a cookie (HttpOnly, SameSite=Strict); everything else needs
-    that cookie: the page, the API, and the chat socket.
-  - Anything that changes something (POST, and the chat socket) must also come from this
+How it is protected (the port is reachable from the lab network). Two ways in, set by
+LAB_UI_ACCESS (see main.py):
+  - "token" (the safe default): every start makes a new random access token. The address that
+    is printed contains it. Opening that address sets a cookie (HttpOnly, SameSite=Strict);
+    everything else needs that cookie: the page, the API, and the chat socket.
+  - "open" (what the lab's docker-compose.yml sets): no token, so the plain address works.
+    Anyone who can reach the port can use the page. It still refuses requests that arrive
+    under a name other than an IP address or the VM's own address, so a web page on another
+    site cannot reach it through a name it controls (DNS rebinding).
+  - Either way, anything that changes something (POST, and the chat socket) must come from this
     same site: the Origin header has to match the Host header.
   - Write tools for ACI wait for an Approve click that the server checks (agent_session.py).
   - Secrets are never sent to the browser or logged. Only APIC_PASSWORD and ND_API_KEY
@@ -17,6 +22,7 @@ How it is protected (the port is reachable from the lab network):
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import secrets
 import sys
 from contextlib import asynccontextmanager
@@ -57,6 +63,12 @@ NEED_LINK = """<!doctype html><meta charset="utf-8"><title>AI DC Agent Lab</titl
 The link has a code in it that changes each time the page is started.</p></body>"""
 
 
+WRONG_ADDRESS = """<!doctype html><meta charset="utf-8"><title>AI DC Agent Lab</title>
+<body style="font-family:sans-serif;max-width:40em;margin:3em auto">
+<h2>Open this page by the lab VM's IP address</h2>
+<p>For example <code>http://198.18.134.51:8080</code>. Other names are refused on purpose.</p></body>"""
+
+
 class EnvValue(BaseModel):
     key: str = Field(max_length=64)
     value: str = Field(max_length=4000)
@@ -67,8 +79,12 @@ def default_agent_factory(approver):
     return agent_core.Agent(None, approver=approver)
 
 
-def create_app(token: str | None = None, agent_factory=None, approval_timeout: float = 300.0) -> FastAPI:
+def create_app(token: str | None = None, agent_factory=None, approval_timeout: float = 300.0,
+               open_access: bool = False, allowed_hosts=()) -> FastAPI:
+    """open_access=True: no token, the plain address works (see the top of this file).
+    allowed_hosts: names, besides IP addresses and localhost, that open mode accepts."""
     token = token or secrets.token_urlsafe(24)
+    names = {h.lower() for h in allowed_hosts if h} | {"localhost"}
     session = AgentSession(agent_factory or default_agent_factory, approval_timeout)
     jobs = SetupJobs()
 
@@ -92,8 +108,18 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
         host = headers.get("host")
         return bool(origin and host) and urlparse(origin).netloc.lower() == host.lower()
 
+    def host_ok(headers) -> bool:
+        """Open mode only. An IP address is always fine; a name must be one we expect. This stops a
+        web page on another site from reaching the VM through a name it controls (DNS rebinding)."""
+        name = (urlparse("//" + (headers.get("host") or "")).hostname or "").lower()
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            return name in names
+
     def require_user(request: Request) -> None:
-        if not token_ok(request.cookies.get(COOKIE)):
+        if not open_access and not token_ok(request.cookies.get(COOKIE)):
             raise HTTPException(401, "Open the access link printed by ./lab.sh ui")
 
     def require_post(request: Request) -> None:
@@ -103,7 +129,10 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
 
     @app.middleware("http")
     async def add_headers(request: Request, call_next):
-        response = await call_next(request)
+        if open_access and not host_ok(request.headers):
+            response = HTMLResponse(WRONG_ADDRESS, status_code=403)
+        else:
+            response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             response.headers[k] = v
         return response
@@ -112,6 +141,8 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
 
     @app.get("/", include_in_schema=False)
     async def index(request: Request, t: str | None = None):
+        if open_access:                                        # no token: an old ?t= link just opens the page
+            return FileResponse(STATIC / "index.html", media_type="text/html")
         if t is not None:                                      # arriving from the printed link
             if not token_ok(t):
                 return HTMLResponse(NEED_LINK, status_code=401)
@@ -157,7 +188,8 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
 
     @app.websocket("/ws/agent")
     async def agent_socket(ws: WebSocket):
-        if not token_ok(ws.cookies.get(COOKIE)) or not same_site(ws.headers):
+        allowed = (host_ok(ws.headers) if open_access else token_ok(ws.cookies.get(COOKIE)))
+        if not allowed or not same_site(ws.headers):
             await ws.close(code=1008)                          # refused before the handshake finishes
             return
         await ws.accept()

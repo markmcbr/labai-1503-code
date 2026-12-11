@@ -62,8 +62,11 @@ as the ACI password in `.env` has been tested, so the fabric builds while you ad
 and import the shared credentials. Its logic is in `scripts/lab_setup_core.py`; `scripts/lab_start.py`
 only draws the checklist.
 
-**Web page (Linux lab VM):** `./lab.sh ui` starts the lab web page in a Docker container and prints an access
-link. The page has four tabs: Setup (the same checklist, with buttons and a field for each value you type by
+**Web page (Linux lab VM):** `./lab.sh ui` starts the lab web page in a Docker container and prints its
+address, `http://<vm-ip>:8080`. There is no login: anyone who can reach port 8080 can use the page, so it is
+for a lab network that only the attendee's jump host can reach. It only answers to the VM's IP address (not to
+other host names), and changes must come from the page itself. To require a random access link instead, run
+`LAB_UI_ACCESS=token ./lab.sh ui`. The page has four tabs: Setup (the same checklist, with buttons and a field for each value you type by
 hand), Agent (a chat that shows each tool call, with Approve and Deny buttons for changes to ACI), Status
 (the ACI fabric build and the lab check) and Audit (`logs/audit.jsonl`). It needs Docker and your user in the
 `docker` group. The code is in `ui/app` and the agent loop it shares with the terminal is `agent/core.py`.
