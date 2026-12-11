@@ -6,6 +6,7 @@
 #   ./lab.sh ui rebuild    rebuild the image, then start it
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/owner_check.sh      # refuses to run as root or in a folder owned by root
 
 cmd="${1:-up}"
 ACCESS=logs/ui-access.txt

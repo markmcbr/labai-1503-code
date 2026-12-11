@@ -5,6 +5,7 @@
 #   ./lab.sh            the test menu (troubleshooting)
 #   ./lab.sh setup ...  fill in .env, e.g.  ./lab.sh setup aci
 cd "$(dirname "$0")"
+. scripts/owner_check.sh                  # refuses to run as root or in a folder owned by root
 if [ "${1:-}" = "ui" ]; then               # the web page runs in Docker and needs no Python setup
   shift
   exec bash scripts/ui.sh "$@"

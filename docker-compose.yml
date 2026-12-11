@@ -10,9 +10,20 @@ services:
     command: ["python", "-m", "app.main"]
     ports:
       - "8080:8080"
+    # Both folders must already exist. If one is missing (say the VM starts without the lab folder),
+    # the container fails to start. Docker's default is to create it, and it would belong to root.
     volumes:
-      - .:/app                                   # the lab folder: code, .env, keys, logs, reports
-      - "${LAB_INFO_DIR:-./logs}:/lab-info:ro"   # the shared credentials file lives here (read-only)
+      - type: bind
+        source: .                                # the lab folder: code, .env, keys, logs, reports
+        target: /app
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LAB_INFO_DIR:-./logs}"        # the shared credentials file lives here (read-only)
+        target: /lab-info
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       LAB_CREDENTIALS_FILE: "/lab-info/${LAB_INFO_FILE:-setup-info.txt}"      # where the setup step looks inside the container
       LAB_CREDENTIALS_DISPLAY: "${LAB_INFO_DIR:-.}/${LAB_INFO_FILE:-setup-info.txt}"   # what it says on the page
