@@ -211,11 +211,16 @@ def _membership() -> dict:
     configured = _flat(_req("GET", "/api/class/fabricNodeIdentP.json"))
     nodes = _flat(_req("GET", "/api/class/fabricNode.json"))
     known_serials = {r.get("serial") for r in configured} | {r.get("serial") for r in nodes}
-    pending = []
+    pending, seen = [], set()
     for c in discovered:
         serial = _serial_of(c)
         if not serial or serial in known_serials or str(c.get("nodeId", "0")) not in ("0", ""):
             continue
+        # A switch can have several dhcpClient rows (list it once), and the fabric's own virtual
+        # addresses show up with the role 'vip'. Neither is a switch waiting to be registered.
+        if serial in seen or str(c.get("nodeRole", "")).lower() == "vip":
+            continue
+        seen.add(serial)
         pending.append({"serial": serial, "role": c.get("nodeRole", "unknown"), "model": c.get("model"),
                         "pod": c.get("podId"), "state": c.get("clientEvent")})
     registered = []

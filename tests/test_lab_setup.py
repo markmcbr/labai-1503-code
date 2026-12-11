@@ -215,6 +215,23 @@ class StartBootstrap(SetupCase):
         self.assertEqual(popen.call_count, 1)
         self.assertTrue(str(popen.call_args[0][0][1]).endswith("bootstrap_aci_fabric.py"))
 
+    def start_args(self, **extra):
+        self.write_env(APIC_URL=self.serve_apic(), APIC_USER="admin", APIC_PASSWORD=GOOD_PASSWORD, **extra)
+        with mock.patch.object(subprocess, "Popen", return_value=mock.Mock(pid=os.getpid())) as popen:
+            core.start_bootstrap()
+        return popen.call_args[0][0][2:]            # after python and the script
+
+    def test_the_bootstrap_stops_once_the_labs_four_switches_are_active(self):
+        self.assertEqual(self.start_args(), ["--expect", "4"])
+
+    def test_the_expected_switch_count_can_be_changed_or_switched_off_in_env(self):
+        self.assertEqual(self.start_args(ACI_EXPECT_SWITCHES="6"), ["--expect", "6"])
+        BOOTSTRAP = core.BOOTSTRAP_STATUS
+        BOOTSTRAP.unlink(missing_ok=True)
+        self.assertEqual(self.start_args(ACI_EXPECT_SWITCHES="0"), [])
+        BOOTSTRAP.unlink(missing_ok=True)
+        self.assertEqual(self.start_args(ACI_EXPECT_SWITCHES="many"), ["--expect", "4"])
+
     def test_the_bootstrap_gets_the_password_in_the_file_not_a_stale_one(self):
         """The web page loads .env when it starts, while the password is still CHANGE-ME."""
         self.write_env(APIC_URL=self.serve_apic(), APIC_USER="admin", APIC_PASSWORD=GOOD_PASSWORD)

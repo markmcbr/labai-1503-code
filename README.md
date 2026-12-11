@@ -107,6 +107,7 @@ tests/          test_llm_auth.py: offline check of the token handling (no accoun
                 test_lab_setup.py: offline checks of the setup checklist
                 test_agent_core.py: offline checks of the agent event stream and the terminal chat
                 test_ui_app.py: offline checks of the web page (access, setup routes, chat, approvals)
+                test_bootstrap.py: offline checks of the ACI fabric bootstrap (a scripted fake APIC)
 logs/           audit.jsonl, bootstrap-status.json, bootstrap.log, setup-state.json (created at runtime, git-ignored)
 reports/        generated reports + .snapshots/ (created at runtime, git-ignored)
 ```

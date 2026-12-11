@@ -6,7 +6,7 @@ in waves: first leaf -> spines -> remaining leaves).
 
     python scripts/bootstrap_aci_fabric.py                 # register and wait until active
     python scripts/bootstrap_aci_fabric.py --dry-run       # show what it would register
-    python scripts/bootstrap_aci_fabric.py --expect 4      # stop once 4 switches are active
+    python scripts/bootstrap_aci_fabric.py --expect 4      # stop once 4 switches are active and none is waiting
 
 Naming plan: leaves leaf-101, leaf-102, ...  spines spine-201, spine-202, ...
 Uses the same code as the aci_register_node MCP tool, with the same checks.
@@ -72,7 +72,7 @@ def main():
         _write_status_file = False
     import aci_server as aci  # imported after setting dry run, which it reads at import time
 
-    start, quiet = time.time(), 0
+    start, quiet, skipped = time.time(), 0, set()
     print(f"Bootstrapping ACI fabric at {aci.URL}  (leaves from {args.leaf_start}, spines from {args.spine_start})\n")
     write_status("running", "Starting", started=start, registered=0, active=0, pending=0)
 
@@ -92,11 +92,22 @@ def main():
         used_ids = {int(r["node_id"]) for r in m["registered"] if str(r["node_id"]).isdigit()}
         used_names = {r["name"] for r in m["registered"]}
 
+        # Only switches count as waiting: each serial once, and only leaf or spine. Anything else
+        # is mentioned once and then ignored, so it cannot keep the bootstrap waiting.
+        pending, seen = [], set()
         for p in m["pending"]:
-            role = str(p["role"]).lower()
-            if role not in ("leaf", "spine"):
-                print(f"  ? {p['serial']}: role '{p['role']}' is not leaf/spine — skipped, register it by hand")
+            if p["serial"] in seen:
                 continue
+            seen.add(p["serial"])
+            if str(p["role"]).lower() not in ("leaf", "spine"):
+                if p["serial"] not in skipped:
+                    skipped.add(p["serial"])
+                    print(f"  ? {p['serial']}: role '{p['role']}' is not leaf/spine — skipped, register it by hand")
+                continue
+            pending.append(p)
+
+        for p in pending:
+            role = str(p["role"]).lower()
             nid = args.leaf_start if role == "leaf" else args.spine_start
             while nid in used_ids or f"{role}-{nid}" in used_names:
                 nid += 1
@@ -118,13 +129,15 @@ def main():
         switches = m["registered"]
         active = [r for r in switches if r["state"] == "active"]
         print(f"[{int(time.time() - start):>4}s] switches registered: {len(switches)}, active: {len(active)}, "
-              f"pending: {len(m['pending'])}")
+              f"pending: {len(pending)}")
         write_status("running", "Waiting for switches to be discovered and become active", started=start,
-                     registered=len(switches), active=len(active), pending=len(m["pending"]))
+                     registered=len(switches), active=len(active), pending=len(pending))
 
-        quiet = quiet + 1 if not m["pending"] else 0
+        quiet = quiet + 1 if not pending else 0
         all_active = switches and len(active) == len(switches)
-        if args.expect and len(active) >= args.expect:
+        # With --expect, stop as soon as that many are active and none is still waiting to be
+        # registered (a switch found in this very check was only just registered, so look again).
+        if args.expect and len(active) >= args.expect and not pending:
             break
         if not args.expect and all_active and quiet >= args.settle:
             break

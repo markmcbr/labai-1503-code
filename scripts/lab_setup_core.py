@@ -264,6 +264,19 @@ def bootstrap_status() -> Status:
     return Status(FAILED, f"{message or 'The bootstrap failed'}. See logs/bootstrap.log")
 
 
+EXPECTED_SWITCHES = 4     # the lab's fabric: 2 leaves and 2 spines
+
+
+def expected_switches(v: dict) -> int:
+    """How many active switches end the bootstrap. ACI_EXPECT_SWITCHES in .env changes it;
+    0 means 'wait until nothing new has shown up for a couple of minutes' instead."""
+    raw = (v.get("ACI_EXPECT_SWITCHES") or "").strip()
+    try:
+        return max(0, int(raw)) if raw else EXPECTED_SWITCHES
+    except ValueError:
+        return EXPECTED_SWITCHES
+
+
 def start_bootstrap() -> Status:
     """Start scripts/bootstrap_aci_fabric.py in the background, unless it is already running
     or finished. Tests the APIC login first: a wrong password would make it retry for 30 minutes."""
@@ -284,9 +297,11 @@ def start_bootstrap() -> Status:
     else:
         kwargs["start_new_session"] = True
     BOOTSTRAP_STATUS.unlink(missing_ok=True)
+    cmd = [sys.executable, str(ROOT / "scripts" / "bootstrap_aci_fabric.py")]
+    if expected_switches(v):
+        cmd += ["--expect", str(expected_switches(v))]
     with open(BOOTSTRAP_LOG, "w", encoding="utf-8") as log:
-        proc = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "bootstrap_aci_fabric.py")], cwd=ROOT,
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 env=child_env(), **kwargs)
     # Say "running" at once, so a second press can't start a second copy; the script
     # replaces this with its own progress (and its own pid) as soon as it is up.
