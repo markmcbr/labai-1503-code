@@ -172,6 +172,14 @@ def set_env_value(key: str, value: str) -> int:
     return len(value)
 
 
+def child_env() -> dict[str, str]:
+    """The environment for the scripts the steps run (the lab check, the fabric bootstrap).
+    The web page loads .env once, when it starts, but the steps change .env while it runs.
+    Those scripts only fill in what is not already set, so without this they would see the old
+    CHANGE-ME values. What is in the file now wins."""
+    return {**os.environ, **values(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+
+
 def credentials_file() -> Path:
     """The credentials file: LAB_CREDENTIALS_FILE if set, else the jump host default."""
     candidates = [os.environ.get("LAB_CREDENTIALS_FILE", ""), CREDENTIALS_LINUX, CREDENTIALS_DEFAULT,
@@ -216,9 +224,8 @@ def run_check(only: str = "", timeout: int = 300) -> list[dict]:
     """Run scripts/check_lab.py and return one dict per line: ok, name, detail.
     The lab check already knows how to test each system, so it is not copied here."""
     cmd = [sys.executable, str(ROOT / "scripts" / "check_lab.py")] + (["--only", only] if only else [])
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     try:
-        proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+        proc = subprocess.run(cmd, cwd=ROOT, env=child_env(), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         return [{"ok": False, "name": only or "lab check", "detail": f"no answer after {timeout} seconds"}]
@@ -280,7 +287,7 @@ def start_bootstrap() -> Status:
     with open(BOOTSTRAP_LOG, "w", encoding="utf-8") as log:
         proc = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "bootstrap_aci_fabric.py")], cwd=ROOT,
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, **kwargs)
+                                env=child_env(), **kwargs)
     # Say "running" at once, so a second press can't start a second copy; the script
     # replaces this with its own progress (and its own pid) as soon as it is up.
     BOOTSTRAP_STATUS.write_text(json.dumps({"state": "running", "message": "Starting", "updated": time.time(),

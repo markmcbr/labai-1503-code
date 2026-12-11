@@ -31,6 +31,13 @@ STATUS_FILE = ROOT / "logs" / "bootstrap-status.json"
 _write_status_file = True      # a dry run changes nothing, including this file
 
 
+def describe_error(e: Exception) -> str:
+    """'HTTPError 401' rather than just 'HTTPError': a 401 means the APIC password is wrong,
+    a 503 means the APIC is still starting. The two need different fixes."""
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    return f"{type(e).__name__} {code}" if code else type(e).__name__
+
+
 def write_status(state: str, message: str = "", **fields) -> None:
     """Record progress: state is running, done or failed. Written to a temp file and then
     swapped in, so a reader never sees half a file. Never stops the bootstrap."""
@@ -73,12 +80,13 @@ def main():
         try:
             m = aci._membership()
         except Exception as e:  # APIC busy or restarting services while switches join
-            print(f"[{int(time.time() - start):>4}s] APIC didn't answer ({type(e).__name__}); trying again")
+            why = describe_error(e)
+            print(f"[{int(time.time() - start):>4}s] APIC didn't answer ({why}); trying again")
             if time.time() - start > args.timeout:
                 print("\nTimed out. Check Fabric > Inventory > Fabric Membership in APIC.")
                 write_status("failed", "Timed out: the APIC did not answer", started=start)
                 sys.exit(1)
-            write_status("running", f"The APIC did not answer ({type(e).__name__}); trying again", started=start)
+            write_status("running", f"The APIC did not answer ({why}); trying again", started=start)
             time.sleep(args.poll)
             continue
         used_ids = {int(r["node_id"]) for r in m["registered"] if str(r["node_id"]).isdigit()}

@@ -215,6 +215,14 @@ class StartBootstrap(SetupCase):
         self.assertEqual(popen.call_count, 1)
         self.assertTrue(str(popen.call_args[0][0][1]).endswith("bootstrap_aci_fabric.py"))
 
+    def test_the_bootstrap_gets_the_password_in_the_file_not_a_stale_one(self):
+        """The web page loads .env when it starts, while the password is still CHANGE-ME."""
+        self.write_env(APIC_URL=self.serve_apic(), APIC_USER="admin", APIC_PASSWORD=GOOD_PASSWORD)
+        with mock.patch.dict(os.environ, {"APIC_PASSWORD": "CHANGE-ME"}), \
+                mock.patch.object(subprocess, "Popen", return_value=mock.Mock(pid=os.getpid())) as popen:
+            core.start_bootstrap()
+        self.assertEqual(popen.call_args.kwargs["env"]["APIC_PASSWORD"], GOOD_PASSWORD)
+
 
 class CredentialsStep(SetupCase):
     def make_file(self):
@@ -298,6 +306,47 @@ class NdKeyAndLabCheck(SetupCase):
             rows = core.run_check()
         self.assertEqual([(r["ok"], r["name"]) for r in rows], [(True, ".env"), (False, "ACI (APIC)")])
         self.assertEqual(rows[1]["detail"], "RuntimeError: no leaves")
+
+    def test_the_check_gets_the_key_in_the_file_not_a_stale_one(self):
+        """The web page loads .env when it starts, while the key is still CHANGE-ME, and the
+        steps then save the real key into the file. The check must see the file's value."""
+        self.write_env(ND_URL="https://x", ND_USER="admin", ND_API_KEY=ND_KEY)
+        done = subprocess.CompletedProcess([], 0, stdout="  PASS  Nexus Dash.  ok\n", stderr="")
+        with mock.patch.dict(os.environ, {"ND_API_KEY": "CHANGE-ME", "ND_USER": "someone-else"}), \
+                mock.patch.object(subprocess, "run", return_value=done) as run:
+            core.run_check("nd")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["ND_API_KEY"], env["ND_USER"]), (ND_KEY, "admin"))
+        self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+
+    def test_a_real_check_script_sees_the_saved_key_over_the_stale_one(self):
+        """End to end with the real scripts/check_lab.py: a fake Nexus Dashboard accepts only the saved key."""
+        seen = []
+
+        class FakeNd(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.headers.get("X-Nd-Apikey"))
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(200 if self.headers.get("X-Nd-Apikey") == ND_KEY else 401)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), FakeNd)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # check_lab.py reads the .env in the repo folder, so point it at the temp folder's file
+        scripts = self.tmp / "scripts"
+        scripts.mkdir()
+        shutil.copy(ROOT / "scripts" / "check_lab.py", scripts / "check_lab.py")
+        self.write_env(ND_URL=f"http://127.0.0.1:{server.server_port}", ND_USER="admin", ND_API_KEY=ND_KEY)
+        with mock.patch.dict(os.environ, {"ND_API_KEY": "CHANGE-ME"}), mock.patch.object(core, "ROOT", self.tmp):
+            row = core.run_check("nd", timeout=60)[0]
+        self.assertTrue(seen, f"the check never reached the fake ND: {row}")
+        self.assertEqual(set(seen), {ND_KEY}, "the check sent a stale key instead of the saved one")
 
 
 class NextStep(SetupCase):
