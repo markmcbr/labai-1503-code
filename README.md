@@ -73,7 +73,9 @@ hand), Agent (a chat that shows each tool call, with Approve and Deny buttons fo
 (`logs/audit.jsonl`). It needs Docker and your user in the
 `docker` group. The code is in `ui/app` and the agent loop it shares with the terminal is `agent/core.py`.
 `./lab.sh ui stop` stops it, `./lab.sh ui logs` shows its output, and `./lab.sh ui rebuild` rebuilds the
-image. The container has no browser, so Lab 06 reports are made as HTML only (no PDF). Use the terminal
+image. After a `git pull`, run `./lab.sh ui restart` (or `rebuild`): the page reads its Python code only
+when it starts, so a pull alone changes the files but not what is running (`./lab.sh ui` says so when
+that is the case). The container has no browser, so Lab 06 reports are made as HTML only (no PDF). Use the terminal
 checklist or the web page for one setup, not both.
 
 **Instructors:** after setup, run every test from one menu, with nothing to type:

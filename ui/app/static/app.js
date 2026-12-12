@@ -192,7 +192,12 @@ const niceSize = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) +
 
 async function loadReports() {
   const r = await api("/api/reports");
-  if (!r.ok) return;
+  if (!r.ok) {
+    const why = r.status === 404 ? "This page is running older code that cannot list reports. On the VM, run ./lab.sh ui restart (it ends any open chat)."
+      : r.status === 401 ? "Open the page by its address again." : `Could not load the reports (${r.status || "no connection"}).`;
+    $("#reports").replaceChildren(h("span", { class: "muted" }, why));
+    return;
+  }
   if (!r.data.length) { $("#reports").replaceChildren(h("span", { class: "muted" }, "No reports yet. Ask the agent to create one, for example: create a data center health report.")); return; }
   const rows = r.data.map(f => h("tr", {},
     h("td", {}, reportLink(f.name)), h("td", {}, f.kind.toUpperCase()), h("td", {}, niceSize(f.size)),
