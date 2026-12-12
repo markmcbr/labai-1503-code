@@ -245,6 +245,92 @@ class OpenAccess(AppCase):
         self.assertEqual(locked.get("/api/steps").status_code, 401)
 
 
+class Reports(AppCase):
+    """The Reports tab: list and open the files the agent builds in reports/."""
+
+    def setUp(self):
+        super().setUp()
+        self.reports = self.tmp / "reports"
+        p = mock.patch.object(app_server, "REPORTS", self.reports)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def make(self, name, text="x", mtime=None):
+        self.reports.mkdir(exist_ok=True)
+        path = self.reports / name
+        path.write_text(text)
+        if mtime:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def test_no_reports_folder_is_an_empty_list(self):
+        r = self.client.get("/api/reports")
+        self.assertEqual((r.status_code, r.json()), (200, []))
+
+    def test_lists_html_and_pdf_newest_first_and_nothing_else(self):
+        self.make("old-report.html", mtime=1_000_000)
+        self.make("new-report.html", "<p>hi</p>", mtime=2_000_000)
+        self.make("dashboard.pdf", mtime=1_500_000)
+        for hidden in (".dashboard.json", ".browser-profile", "notes.txt", "..html", "-bad.html", "a b.html"):
+            self.make(hidden)
+        (self.reports / ".snapshots").mkdir()
+        (self.reports / "folder.html").mkdir()
+        rows = self.client.get("/api/reports").json()
+        self.assertEqual([r["name"] for r in rows], ["new-report.html", "dashboard.pdf", "old-report.html"])
+        self.assertEqual((rows[0]["kind"], rows[0]["size"]), ("html", len("<p>hi</p>")))
+
+    def test_a_report_is_shown_with_nothing_in_it_able_to_run(self):
+        self.make("r.html", "<h1>Report</h1><script>document.title='pwned'</script>")
+        r = self.client.get("/reports/r.html")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers["content-type"].startswith("text/html"))
+        csp = r.headers["content-security-policy"]
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("sandbox", csp)
+        self.assertNotIn("script-src", csp)
+        self.assertEqual(r.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(r.headers["x-frame-options"], "DENY")
+        self.assertIn("<h1>Report</h1>", r.text)
+
+    def test_a_pdf_is_a_download(self):
+        self.make("r.pdf", "%PDF-1.4")
+        r = self.client.get("/reports/r.pdf")
+        self.assertEqual(r.headers["content-type"], "application/pdf")
+        self.assertEqual(r.headers["content-disposition"], "attachment")
+
+    def test_other_files_and_ways_out_of_the_folder_are_not_found(self):
+        self.make("r.html")
+        (self.tmp / "secret.html").write_text("outside")
+        self.make(".dashboard.json", "{}")
+        self.make("notes.txt")
+        for path in ("/reports/nope.html", "/reports/.dashboard.json", "/reports/notes.txt", "/reports/..%2fsecret.html",
+                     "/reports/%2e%2e/secret.html", "/reports/../secret.html", "/reports/r.html/..", "/reports/.env",
+                     "/reports/", "/reports"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_a_link_to_a_file_outside_the_folder_is_not_followed(self):
+        outside = self.tmp / "outside.html"
+        outside.write_text("private")
+        self.reports.mkdir()
+        (self.reports / "leak.html").symlink_to(outside)
+        self.assertEqual(self.client.get("/reports/leak.html").status_code, 404)
+        self.assertEqual(self.client.get("/api/reports").json(), [])
+
+    def test_the_access_link_is_needed_in_token_mode(self):
+        self.make("r.html")
+        anon = TestClient(self.app, base_url="http://testserver")
+        self.assertEqual(anon.get("/api/reports").status_code, 401)
+        self.assertEqual(anon.get("/reports/r.html").status_code, 401)
+
+    def test_the_page_has_a_reports_tab_and_turns_report_paths_into_links(self):
+        html = (Path(app_server.STATIC) / "index.html").read_text()
+        js = (Path(app_server.STATIC) / "app.js").read_text()
+        self.assertIn('data-tab="reports"', html)
+        self.assertIn('id="tab-reports"', html)
+        self.assertIn("/api/reports", js)
+        self.assertIn("linkReports", js)
+
+
 class MainStartup(unittest.TestCase):
     """app.main: the address it writes and prints, for each LAB_UI_ACCESS setting."""
 

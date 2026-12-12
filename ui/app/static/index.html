@@ -13,6 +13,7 @@
     <nav id="tabs">
       <button type="button" data-tab="setup" class="active">Setup</button>
       <button type="button" data-tab="agent">Agent</button>
+      <button type="button" data-tab="reports">Reports</button>
       <button type="button" data-tab="status">Status</button>
       <button type="button" data-tab="audit">Audit</button>
     </nav>
@@ -46,6 +47,16 @@
           <button type="button" id="btn-stop" hidden>Stop</button>
         </div>
       </form>
+    </section>
+
+    <!-- Reports -->
+    <section id="tab-reports" class="tab" hidden>
+      <div class="audit-top">
+        <h2>Reports</h2>
+        <button type="button" id="btn-reports" class="small">Refresh</button>
+      </div>
+      <p class="lead">Reports the agent has built, newest first. Click one to open it in a new browser tab. They are HTML files; a PDF is only made where the VM has a browser.</p>
+      <div id="reports" class="card"></div>
     </section>
 
     <!-- Status -->

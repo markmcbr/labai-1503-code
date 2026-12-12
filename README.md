@@ -66,9 +66,11 @@ only draws the checklist.
 address, `http://<vm-ip>:8080`. There is no login: anyone who can reach port 8080 can use the page, so it is
 for a lab network that only the attendee's jump host can reach. It only answers to the VM's IP address (not to
 other host names), and changes must come from the page itself. To require a random access link instead, run
-`LAB_UI_ACCESS=token ./lab.sh ui`. The page has four tabs: Setup (the same checklist, with buttons and a field for each value you type by
-hand), Agent (a chat that shows each tool call, with Approve and Deny buttons for changes to ACI), Status
-(the ACI fabric build and the lab check) and Audit (`logs/audit.jsonl`). It needs Docker and your user in the
+`LAB_UI_ACCESS=token ./lab.sh ui`. The page has five tabs: Setup (the same checklist, with buttons and a field for each value you type by
+hand), Agent (a chat that shows each tool call, with Approve and Deny buttons for changes to ACI), Reports
+(the HTML reports the agent builds in `reports/`, each opened in its own browser tab; a path such as
+`/app/reports/x.html` in an answer is a link too), Status (the ACI fabric build and the lab check) and Audit
+(`logs/audit.jsonl`). It needs Docker and your user in the
 `docker` group. The code is in `ui/app` and the agent loop it shares with the terminal is `agent/core.py`.
 `./lab.sh ui stop` stops it, `./lab.sh ui logs` shows its output, and `./lab.sh ui rebuild` rebuilds the
 image. The container has no browser, so Lab 06 reports are made as HTML only (no PDF). Use the terminal

@@ -16,6 +16,8 @@ LAB_UI_ACCESS (see main.py):
   - Either way, anything that changes something (POST, and the chat socket) must come from this
     same site: the Origin header has to match the Host header.
   - Write tools for ACI wait for an Approve click that the server checks (agent_session.py).
+  - Reports (reports/*.html and *.pdf) are the only files served from disk, by plain name, and
+    each is sent with a policy that stops anything inside it from running or making requests.
   - Secrets are never sent to the browser or logged. Only APIC_PASSWORD and ND_API_KEY
     can be set from the page, and the reply says how many characters were saved.
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import secrets
 import sys
 from contextlib import asynccontextmanager
@@ -45,6 +48,19 @@ from .setup_api import SetupJobs, fabric  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 COOKIE = "lab_token"
+
+# The reports the agent builds (Lab 06). Only plain file names ending in .html or .pdf are listed or
+# served: no folders, no dot files such as .snapshots or .dashboard.json, nothing else in the folder.
+REPORTS = ROOT / "reports"
+REPORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(html|pdf)")
+# A report is shown on its own, with nothing it contains able to run: no script, no requests,
+# and 'sandbox' gives it a separate identity so it cannot use the page's API.
+REPORT_HEADERS = {
+    "html": {"Content-Security-Policy": ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                                         "font-src data:; sandbox; frame-ancestors 'none'")},
+    "pdf": {"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+            "Content-Disposition": "attachment"},
+}
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -134,7 +150,7 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
         else:
             response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
-            response.headers[k] = v
+            response.headers.setdefault(k, v)        # a route may set its own (reports do)
         return response
 
     # ---- the page ---------------------------------------------------------
@@ -178,6 +194,32 @@ def create_app(token: str | None = None, agent_factory=None, approval_timeout: f
     async def get_fabric(request: Request):
         require_user(request)
         return await asyncio.to_thread(fabric)
+
+    # ---- reports -------------------------------------------------------------
+
+    def report_files() -> list[dict]:
+        rows = []
+        if REPORTS.is_dir():
+            for p in REPORTS.iterdir():
+                if REPORT_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+                    st = p.stat()
+                    rows.append({"name": p.name, "kind": p.suffix[1:], "size": st.st_size, "modified": st.st_mtime})
+        return sorted(rows, key=lambda r: r["modified"], reverse=True)
+
+    @app.get("/api/reports")
+    async def get_reports(request: Request):
+        require_user(request)
+        return await asyncio.to_thread(report_files)
+
+    @app.get("/reports/{name}", include_in_schema=False)
+    async def get_report(name: str, request: Request):
+        require_user(request)
+        path = REPORTS / name
+        if not REPORT_NAME.fullmatch(name) or path.is_symlink() or not path.is_file():
+            raise HTTPException(404, "No such report")
+        kind = path.suffix[1:]
+        return FileResponse(path, media_type="text/html" if kind == "html" else "application/pdf",
+                            headers=REPORT_HEADERS[kind])
 
     # ---- agent -----------------------------------------------------------------
 

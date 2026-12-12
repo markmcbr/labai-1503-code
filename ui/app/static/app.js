@@ -47,6 +47,7 @@ function showTab(name) {
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("active", b.dataset.tab === name);
   for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
   if (name === "audit") loadAudit();
+  if (name === "reports") loadReports();
   if (name === "agent") scrollChat(true);
   poll();
 }
@@ -178,6 +179,30 @@ async function loadAudit() {
 }
 $("#btn-audit").addEventListener("click", loadAudit);
 
+/* --------------------------------------------------------------- reports */
+
+const REPORT_NAME = "[A-Za-z0-9][A-Za-z0-9._-]*\\.(?:html|pdf)";
+const reportLink = (name, label) => h("a", { href: "/reports/" + encodeURIComponent(name), target: "_blank", rel: "noopener noreferrer" }, label || name);
+/* The agent names a report by its path in the container, e.g. /app/reports/20261212-...-report.html.
+   Turn that into a link to the page's own /reports/<file>. Only a path that starts at a word boundary
+   counts, so /some/other/reports/x.html is left alone. */
+const REPORT_PATH = new RegExp("(?<![\\w./-])((?:/app/|\\./)?reports/" + REPORT_NAME + ")");
+const linkReports = text => text.split(REPORT_PATH).map((p, i) => i % 2 ? reportLink(p.split("/").pop(), p) : p).filter(p => p !== "");
+const niceSize = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+
+async function loadReports() {
+  const r = await api("/api/reports");
+  if (!r.ok) return;
+  if (!r.data.length) { $("#reports").replaceChildren(h("span", { class: "muted" }, "No reports yet. Ask the agent to create one, for example: create a data center health report.")); return; }
+  const rows = r.data.map(f => h("tr", {},
+    h("td", {}, reportLink(f.name)), h("td", {}, f.kind.toUpperCase()), h("td", {}, niceSize(f.size)),
+    h("td", {}, new Date(f.modified * 1000).toLocaleString())));
+  $("#reports").replaceChildren(h("table", { class: "audit" },
+    h("thead", {}, h("tr", {}, ["Report", "Type", "Size", "Created"].map(t => h("th", {}, t)))),
+    h("tbody", {}, rows)));
+}
+$("#btn-reports").addEventListener("click", loadReports);
+
 /* --------------------------------------------------------------- polling */
 
 let polling = false;
@@ -199,13 +224,13 @@ function inline(text) {
   const out = [];
   for (const part of text.split(INLINE)) {
     if (!part) continue;
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) out.push(h("code", {}, part.slice(1, -1)));
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) out.push(h("code", {}, linkReports(part.slice(1, -1))));
     else if (part.startsWith("**") && part.endsWith("**") && part.length > 4) out.push(h("strong", {}, part.slice(2, -2)));
     else if (part.startsWith("*") && part.endsWith("*") && part.length > 2) out.push(h("em", {}, part.slice(1, -1)));
     else if (part.startsWith("[")) {
       const m = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
       out.push(m ? h("a", { href: m[2], target: "_blank", rel: "noopener noreferrer" }, m[1]) : part);
-    } else out.push(part);
+    } else out.push(...linkReports(part));
   }
   return out;
 }
